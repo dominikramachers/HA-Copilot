@@ -87,6 +87,8 @@ from . import notifier as notifierlib
 from . import schedule as sched
 from .scheduler import NOTIFY_MODES, PROMPT_MAX, NAME_MAX, Scheduler, plain_excerpt
 from .questions import QUESTIONS_NOTE, QuestionToolbox
+from .ha_practice import NOTE as HA_PRACTICE_NOTE
+from .taskcheck import TASKS_NOTE, TaskState, TaskToolbox
 from .web_tools import WEB_NOTE, WebToolbox
 from . import voice as voicelib
 from .voice import VoiceError, VoiceService
@@ -680,6 +682,8 @@ class Run:
                 self.actions[event["id"]]["link"] = event["link"]
             if event.get("undo"):
                 self.actions[event["id"]]["undo"] = event["undo"]
+            if event.get("detail"):
+                self.actions[event["id"]]["detail"] = str(event["detail"])[:1500]  # Einzelheiten des Schritts („Anfrage“ in der aufgeklappten Liste)
             if event.get("context"):
                 self.actions[event["id"]]["context"] = event["context"]  # Notiz im Projektkontext: die Oberfläche zeigt eine Karte
             if event.get("question"):
@@ -3439,13 +3443,17 @@ def register_chat_routes(
         if not spoken:
             # Rückfragen mit Auswahl nur getippt (per Sprache kann niemand klicken; geplante Aufgaben bauen ihre Werkzeuge selbst)
             specs += QuestionToolbox(ask_questions, run.push, run.next_tool_id, offset=run.text_offset).specs()
+            # Aufgabenliste mit Abschlussprüfung (ab 0.69.5): die KI hakt die verlangten Punkte ab und endet nicht mit offenen
+            task_state = TaskState()
+            specs += TaskToolbox(task_state, run.push, run.next_tool_id).specs()
+            extra["tasks"] = task_state
         if specs:
             extra["tools"] = specs
         extra["note"] = context.note([p.label or p.id for p in settings.profiles], level, any(s.name.startswith("ha_") for s in specs))
         if server_note:
             extra["note"] += "\n" + server_note
         if not spoken:
-            extra["note"] += "\n" + QUESTIONS_NOTE
+            extra["note"] += "\n" + QUESTIONS_NOTE + "\n" + TASKS_NOTE
         if incognito:
             extra["note"] += "\n" + INCOGNITO_NOTE
         if switched_from:
@@ -3460,6 +3468,8 @@ def register_chat_routes(
             extra["note"] += "\n" + artifact_note
         if any(s.name == "design_guide" for s in specs):
             extra["note"] += "\n" + DESIGN_NOTE
+        if any(s.name == "ha_guide" for s in specs):
+            extra["note"] += "\n" + HA_PRACTICE_NOTE  # gilt automatisch, sobald die KI in Home Assistant etwas ändern darf (ab 0.69.5)
         if any(s.name == "file_edit" for s in specs):
             extra["note"] += "\n" + FILES_NOTE
             if [n for n in stored_files if n not in image_names]:

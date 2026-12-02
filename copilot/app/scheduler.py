@@ -32,6 +32,7 @@ from .i18n import tr
 from .backend import BackendError
 from .config import Profile, Settings, provider_of
 from .context_tools import ContextToolbox
+from .ha_practice import NOTE as HA_PRACTICE_NOTE
 from .github_api import GithubApi
 from .connectors import ConnectorToolbox
 from .github_tools import GITHUB_NOTE, GithubToolbox, RepoPolicy, level_text as github_level_text
@@ -305,6 +306,8 @@ class Scheduler:
         note += "\n" + SCHEDULED_NOTE
         if any(s.name == "design_guide" for s in specs):
             note += "\n" + DESIGN_NOTE
+        if any(s.name == "ha_guide" for s in specs):
+            note += "\n" + HA_PRACTICE_NOTE
         if web:
             note += "\n" + WEB_NOTE
         if connector_note:

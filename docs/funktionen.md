@@ -14,6 +14,8 @@ Ein Überblick über alles, was HA Copilot kann, mit den Einstellungen, die dazu
 |---|---|
 | ![Aktionszeile über der Antwort mit Hinweis auf eine Notiz im Projektkontext](screenshots/aktionen-kontext.png) | ![Aufgeklappte Aktionen mit den einzelnen Schritten](screenshots/aktionen-offen.png) |
 
+- **Hält sich an deinen Auftrag (ab 0.69.5):** Deine Nachricht geht allen Standardvorgaben vor. Bei Aufträgen mit mehreren Punkten führt die KI eine **Aufgabenliste**, prüft jeden Punkt nach der Änderung und hört erst auf, wenn alles erledigt oder offen als „nicht umgesetzt“ begründet ist. In Home Assistant liest sie eigenen Kartencode ohne Größenlimit, ändert gezielt eine Stelle statt neue Fassungen anzulegen und folgt eingebauten Best Practices.
+- **Arbeitsanzeige wie in Claude (ab 0.69.5):** vier orange Punkte, Hinweis und Dauer („Führt einen Befehl aus · 4 Min. 40 Sek.“), aufklappbare Schritte mit der Anfrage als Code und ein „Nach unten“-Knopf mit drei Punkten beim Arbeiten.
 - Pro Nachricht lässt sich die **Denktiefe** wählen (Niedrig, Mittel, Hoch), dazu das **Modell** und die **Websuche**. Alles steht in einem Menü (Knopf z. B. „Sonnet 5.5 Mittel“; am Computer rechts unter dem Eingabefeld, am Handy im Eingabefeld neben der Büroklammer), wie in Claude: gewähltes Modell, „Aufwand“ und „Weitere Modelle“ als Untermenüs.
 - **Listen schreiben:** `1. ` oder `- ` am Zeilenanfang wird eingerückt, Umschalt+Enter (am Handy Enter) führt die Liste fort, ein leerer Punkt beendet sie, Tab rückt ein. Gesendet erscheint sie als Liste.
 - **Modell im laufenden Chat wechseln:** geht jederzeit, auch zwischen Claude und ChatGPT. Der Verlauf geht mit, Gedächtnis, Projektwissen und Konnektoren bleiben; die Oberfläche sagt, wohin der Verlauf dann geht.

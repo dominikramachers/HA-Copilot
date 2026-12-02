@@ -236,7 +236,7 @@ def test_personal_instructions_reach_the_backend_and_the_prompt(client, backend)
     client.post(f"/api/chats/{other}/send", json={"content": "Hi"}, headers=as_user(ADM01, True))
     assert backend.calls[2]["personal_instructions"] is None  # gilt nur für die eigene Person
 
-    assert compose_system(None, personal=None) == SYSTEM_PROMPT
+    assert compose_system(None, personal=None).startswith(SYSTEM_PROMPT) and compose_system(None, personal=None) == compose_system(None)
     both = compose_system("Projekt-Regel.", personal="Duze mich.")
     assert both.index("Duze mich.") < both.index("Projekt-Regel.") and both.startswith(SYSTEM_PROMPT)
     assert compose_system(None, personal="Duze mich.").endswith("Duze mich.")

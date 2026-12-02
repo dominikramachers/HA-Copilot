@@ -340,6 +340,6 @@ def test_migration_adds_project_description(tmp_path):
 def test_system_prompt_composition():
     from app.backend import SYSTEM_PROMPT, compose_system
 
-    assert compose_system(None) == SYSTEM_PROMPT and compose_system("  ") == SYSTEM_PROMPT
+    assert compose_system(None).startswith(SYSTEM_PROMPT) and compose_system("  ") == compose_system(None)
     text = compose_system("Sprich Schwäbisch.")
     assert text.startswith(SYSTEM_PROMPT) and text.endswith("Sprich Schwäbisch.")

@@ -5103,7 +5103,10 @@ function actionsEl(list = [], open = false) {
     head.textContent = parts.join(" · ");
     if (problems) head.append(parts.length ? " · " : "", node("span", "act-problem", trn(problems, "1 nicht ausgeführt", "{0} nicht ausgeführt"))); // nur dieser Teil ist rot
     box.hidden = items.length === 0;
+    // Aufgeklappte Einzelheiten bleiben beim laufenden Aktualisieren offen (Schritte behalten ihre Reihenfolge)
+    const openAt = new Set([...box.lastChild.children].flatMap((li, i) => (li.classList.contains("open") ? [i] : [])));
     box.lastChild.replaceChildren(...items.map(actionLine));
+    for (const i of openAt) box.lastChild.children[i]?.querySelector(".act-toggle")?.click();
   };
   box.update(list);
   return box;
@@ -5115,15 +5118,38 @@ function actionLine(a) {
     : a.status === "ok" ? icon("check")
     : a.status === "waiting" ? icon("bolt")
     : icon("close");
-  li.append(mark, node("span", "act-label", a.label));
+  const row = node("div", "act-row");
+  row.append(mark, node("span", "act-label", a.label));
   const text = a.status === "error" && a.note ? a.note : ACTION_TEXT[a.status] || "";
-  if (text) li.append(node("span", "act-state", text));
+  if (text) row.append(node("span", "act-state", text));
   if (a.link && a.link.startsWith("https://github.com/")) {
     const link = node("a", "act-link", tr("Öffnen"));
     link.href = a.link;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    li.append(link);
+    row.append(link);
+  }
+  li.append(row);
+  if (a.detail) {
+    // Einzelheiten des Schritts wie bei Claude: Zeile klappt auf und zeigt die „Anfrage“ als Code
+    li.classList.add("has-detail");
+    const head = node("button", "act-toggle");
+    head.type = "button";
+    head.setAttribute("aria-expanded", "false");
+    head.setAttribute("aria-label", tr("Einzelheiten anzeigen"));
+    const box = node("div", "act-detail");
+    box.hidden = true;
+    const pre = node("pre", "act-code");
+    pre.textContent = a.detail;
+    box.append(node("div", "act-detail-title", tr("Anfrage")), pre);
+    head.addEventListener("click", () => {
+      const open = box.hidden;
+      box.hidden = !open;
+      li.classList.toggle("open", open);
+      head.setAttribute("aria-expanded", String(open));
+    });
+    row.append(head);
+    li.append(box);
   }
   return li;
 }
@@ -6736,7 +6762,9 @@ function initFollow() {
   }, { passive: true });
   // „Nach unten“ (wie bei Claude): erscheint, sobald man im Chat weit nach oben gescrollt hat.
   const jump = $("to-bottom");
-  jump.append(icon("arrowDown"));
+  jump.append(icon("arrowDown"), node("span", "to-bottom-dots"));
+  jump.querySelector(".to-bottom-dots").append(node("i"), node("i"), node("i"));
+  jump.classList.toggle("working", !!state.streaming);
   jump.addEventListener("click", () => {
     follow.on = true;
     const far = box.scrollHeight - box.scrollTop - box.clientHeight > 2500; // weite Wege ohne langes Gleiten
@@ -7077,6 +7105,7 @@ function setStreaming(active) {
   button.replaceChildren(icon(active ? "stop" : "arrowUp", active));
   button.classList.toggle("stop", active);
   button.setAttribute("aria-label", active ? tr("Antwort stoppen") : tr("Senden"));
+  $("to-bottom")?.classList.toggle("working", active); // „Nach unten“ zeigt beim Arbeiten drei Punkte (wie bei Claude)
   // Das Eingabefeld bleibt frei: Man kann schon die nächste Nachricht vorbereiten, gesendet wird nach der Antwort.
 }
 
@@ -7155,6 +7184,8 @@ async function consume(response, run, bubble) {
     parts.ctx = contextCardsEl([]);
     parts.mem = memoryNoteEl([]);
     bubble.replaceChildren(parts.model, parts.log, parts.text, parts.files, parts.arts, parts.ctx, parts.mem, ...(run.busy ? [run.busy.el] : []));
+    parts.log.addEventListener("toggle", () => syncBusy());
+    run.busy?.onToggle(() => { if (parts.log && !parts.log.hidden) parts.log.open = !parts.log.open; });
   };
   // Was die Warteanzeige gerade zeigt: laufende Aktion, Rückfrage, Hinweistext oder (sobald Text kommt) nur das kleine Zeichen
   let statusText = "";
@@ -7164,7 +7195,7 @@ async function consume(response, run, bubble) {
     const waiting = out.actions.some((a) => a.status === "waiting") || cards.size > 0;
     const question = [...cards.values()].some((c) => c.answerDirect); // offene Auswahlfrage: „Wartet auf deine Antwort“
     const current = running.at(-1);
-    run.busy.set({ tool: current?.label || "", kind: current?.kind || "", recap: running.length ? "" : recapOf(out.actions), status: statusText, waiting, question, streaming: !!out.answer && !running.length && !waiting });
+    run.busy.set({ tool: current?.label || "", kind: current?.kind || "", recap: running.length ? "" : recapOf(out.actions), status: statusText, waiting, question, streaming: !!out.answer && !running.length && !waiting, hasSteps: !!parts.log && !parts.log.hidden, stepsOpen: !!parts.log?.open });
   };
   let frame = 0;
   const paint = () => {
@@ -7184,7 +7215,7 @@ async function consume(response, run, bubble) {
       } else if (ev.type === "status") {
         statusText = ev.text.replace(/\s*…\s*$/, "");
       } else if (ev.type === "tool") {
-        byId.set(ev.id, { label: ev.label, kind: ev.kind, status: ev.status, note: ev.note || "", file: ev.file || null, link: ev.link || "", undo: ev.undo || null, artifact: ev.artifact || null, context: ev.context || null, question: ev.question || null, at: ev.at ?? null });
+        byId.set(ev.id, { label: ev.label, kind: ev.kind, status: ev.status, note: ev.note || "", file: ev.file || null, link: ev.link || "", undo: ev.undo || null, artifact: ev.artifact || null, context: ev.context || null, question: ev.question || null, at: ev.at ?? null, detail: ev.detail || "" });
         out.actions = [...byId.values()];
         if (ev.kind === "question" && !frame) frame = requestAnimationFrame(paint); // beantwortete Rückfrage gleich in den Text setzen
         if (!run.detached) {
@@ -7307,7 +7338,7 @@ function busyArt() {
       svg("path", { class: "feather-body", d: "M19 5.2c-6.3.2-10.7 3.6-12.3 9.3l-.9 3.3 3.3-.9c5.7-1.6 9.1-6 9.9-11.7z" }),
       svg("path", { class: "feather-rib", d: "M5 19.2L15.5 8.7M10.4 14.2h4.6M12.4 11.8h3.9" })));
   art.append(
-    svg("g", { class: "art-dots" }, ...[11, 18, 25].map((x) => svg("circle", { cx: x, cy: 11, r: 2.6 }))),
+    svg("g", { class: "art-dots" }, ...[[14, 5], [22, 5], [22, 17], [14, 17]].map(([x, y]) => svg("circle", { cx: x, cy: y, r: 2.3 }))), // vier Punkte im Quadrat, wie bei Claude
     svg("g", { class: "art-pen" }, svg("path", { class: "pen-line", d: "M4 18q3.5-4 7 0t7 0t7 0", pathLength: 24 }), feather),
     svg("g", { class: "art-look", transform: "translate(4 1)" }, svg("circle", { cx: 12, cy: 9, r: 5 }), svg("path", { d: "M16 13l5 5" })),
     svg("g", { class: "art-act", transform: "translate(4 1)" }, svg("path", { d: "M15 2L7 11.5h5.5L11 18l8-9.5h-5.5z" })),
@@ -7326,11 +7357,17 @@ function makeBusy() {
   const hint = node("p", "busy-hint", tr("Das dauert etwas länger. Du kannst den Chat verlassen, die Antwort wird trotzdem fertig."));
   for (const part of [spark, word, extra, hint]) part.setAttribute("aria-hidden", "true");
   hint.hidden = true;
-  el.append(node("span", "sr-only", tr("Die Antwort wird erstellt")), spark, word, extra, hint);
+  // Pfeil rechts neben der Zeit (wie bei Claude): zeigt oder versteckt die Schritte; nur da, wenn es schon Schritte gibt
+  const toggle = node("button", "busy-toggle");
+  toggle.type = "button";
+  toggle.hidden = true;
+  toggle.setAttribute("aria-label", tr("Schritte anzeigen"));
+  toggle.setAttribute("aria-expanded", "false");
+  el.append(node("span", "sr-only", tr("Die Antwort wird erstellt")), spark, word, extra, toggle, hint);
 
   const started = Date.now();
   const words = [...THINK_WORDS].sort(() => Math.random() - 0.5);
-  const now = { tool: "", kind: "", recap: "", status: "", waiting: false, streaming: false };
+  const now = { tool: "", kind: "", recap: "", status: "", waiting: false, streaming: false, hasSteps: false, stepsOpen: false };
   let index = 0;
   let recapShown = "";
   let shown = "";
@@ -7351,7 +7388,10 @@ function makeBusy() {
       void word.offsetWidth; // Animation neu starten
       word.classList.add("swap");
     }
-    extra.textContent = !now.streaming && !now.waiting && seconds >= BUSY_SHOW_TIME ? `${seconds} s` : "";
+    extra.textContent = !now.streaming && !now.waiting && seconds >= BUSY_SHOW_TIME ? elapsedText(seconds) : "";
+    toggle.hidden = !now.hasSteps || now.streaming;
+    toggle.setAttribute("aria-expanded", String(now.stepsOpen));
+    toggle.classList.toggle("open", now.stepsOpen);
     hint.hidden = now.streaming || now.waiting || seconds < BUSY_SHOW_HINT;
   };
   const stop = () => { clearInterval(timer); timer = 0; };
@@ -7365,8 +7405,14 @@ function makeBusy() {
   return {
     el,
     stop,
+    onToggle(handler) { toggle.addEventListener("click", handler); },
     set(next) { Object.assign(now, next); paint(); },
   };
+}
+
+// Dauer wie bei Claude: „45 Sek.“, „4 Min. 40 Sek.“
+function elapsedText(seconds) {
+  return seconds < 60 ? tr("{0} Sek.", seconds) : tr("{0} Min. {1} Sek.", Math.floor(seconds / 60), seconds % 60);
 }
 
 function addBusy(run, bubble) {

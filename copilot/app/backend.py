@@ -25,6 +25,7 @@ from . import usage as usagelib
 from .i18n import language, tr
 from .attachments import Attachment, human_size, sweep_scratch, user_message, with_inline_text
 from .ha_tools import TOOL_NOTE, ToolError, ToolResult, ToolSpec
+from .taskcheck import StopGuard, TaskState
 
 log = logging.getLogger("copilot.backend")
 
@@ -60,6 +61,17 @@ SYSTEM_PROMPT = (
     "auf Wunsch als Vorschau an. Ohne die Werkzeuge file_create und file_edit kannst du keine Dateien erzeugen, ändern oder speichern; sag dann nicht, dass du es getan hättest, du lieferst Text. Bilder kannst du nur mit den Werkzeugen image_svg und image_generate erzeugen; ohne sie beschreibst du höchstens, was man zeichnen könnte."
 )
 
+# Vorrang und Auftragstreue (ab 0.69.5): Die Person soll sich darauf verlassen können, dass genau das passiert, was sie verlangt.
+FAITHFUL_RULES = (
+    "Vorrang bei Widersprüchen: 1. die aktuelle Nachricht der Person, 2. Anweisungen des Chats und des Projekts, 3. persönliche Anweisungen, "
+    "4. Gedächtnis und Notizen, 5. diese Standardvorgaben (knapp, Markdown). Setze um, was verlangt wird, auch wenn die Antwort dadurch länger wird oder vom Standardstil abweicht. "
+    "Auftragstreue: Jeder ausdrücklich genannte Punkt wird umgesetzt, nicht nur der erste oder wichtigste; geh die Nachricht vor dem Antworten Punkt für Punkt durch. "
+    "Ersetze Verlangtes nie stillschweigend durch etwas anderes (etwa ein Standard-Symbol statt eines verlangten Bildes). Geht etwas nicht wie verlangt, "
+    "sag es vorher oder schreibe am Ende ausdrücklich „nicht wie verlangt umgesetzt“ mit dem Grund. Auch bei „mach, wie es am besten passt“ gelten Ziel, Aussehen und Vorbild, die vorher genannt wurden. "
+    "Rate nie, wie ein Bild, ein Screenshot oder ein bestehender Quelltext aussieht oder funktioniert: Lies ihn mit einem Werkzeug oder bitte um den Screenshot bzw. Quelltext. "
+    "Eine bestehende Lösung ersetzt du nicht durch eine neue, ohne es vorher anzukündigen; sonst passt du sie an. Aufzählungen von Bedingungen gelten für alle Schritte."
+)
+
 
 TITLE_PROMPT = (
     "Du erzeugst Titel für Chats. Antworte ausschließlich mit einem kurzen Titel für das Gespräch: "
@@ -90,12 +102,13 @@ def compose_system(
         base = base.replace(NO_TOOLS, TOOL_NOTE + " ")
     elif web:
         base = base.replace(NO_TOOLS, NO_TOOLS_WEB)
+    base += "\n\n" + FAITHFUL_RULES
     if note:
         base += "\n\n" + note.strip()
     if personal and personal.strip():
         base += (
             "\n\nPersönliche Anweisungen des Nutzers für alle seine Chats (befolge sie, soweit sie den "
-            "obigen Regeln nicht widersprechen):\n" + personal.strip()
+            "Sicherheitsregeln oben nicht widersprechen; die aktuelle Nachricht und die Anweisungen des Projekts gehen ihnen vor):\n" + personal.strip()
         )
     if style and style.strip():
         base += "\n\n" + stylelib.block(style)
@@ -104,7 +117,7 @@ def compose_system(
     return (
         base
         + "\n\nAnweisungen des Nutzers für alle Chats in diesem Projekt (befolge sie, soweit sie den "
-        "obigen Regeln nicht widersprechen; bei einem Widerspruch zu den persönlichen Anweisungen gelten die des Projekts):\n"
+        "Sicherheitsregeln oben nicht widersprechen; bei einem Widerspruch zu den persönlichen Anweisungen gelten die des Projekts, die aktuelle Nachricht geht beiden vor):\n"
         + instructions.strip()
     )
 
@@ -384,7 +397,7 @@ class ClaudeSdkBackend:
         for d in (self._config_dir, self._work_dir):
             d.mkdir(parents=True, exist_ok=True)
 
-    def _options(self, effort: str, model: str | None = None, system: str | None = None, tools: list[ToolSpec] | None = None, web: bool = False):
+    def _options(self, effort: str, model: str | None = None, system: str | None = None, tools: list[ToolSpec] | None = None, web: bool = False, guard: StopGuard | None = None):
         from claude_agent_sdk import ClaudeAgentOptions
 
         extra: dict = {}
@@ -394,6 +407,14 @@ class ClaudeSdkBackend:
             extra = {"mcp_servers": {"ki": self._mcp_server(tools)}, "allowed_tools": names + builtin}
         elif builtin:
             extra = {"allowed_tools": builtin}
+        if guard is not None:
+            from claude_agent_sdk import HookMatcher
+
+            async def stop_hook(input_data, tool_use_id, context):  # noqa: ARG001
+                reminder = guard.reminder()
+                return {"decision": "block", "reason": reminder} if reminder else {}
+
+            extra["hooks"] = {"Stop": [HookMatcher(hooks=[stop_hook])]}
         agentic = bool(tools or web)
 
         env = {
@@ -471,6 +492,7 @@ class ClaudeSdkBackend:
         on_limit: Callable[[dict], None] | None = None,
         personal_instructions: str | None = None,
         style: str | None = None,
+        tasks: TaskState | None = None,
         **_: object,
     ) -> AsyncIterator[str]:
         from claude_agent_sdk import (
@@ -501,7 +523,8 @@ class ClaudeSdkBackend:
                 request = one_message()
             else:
                 request = prompt
-            options = self._options(effort, model=model, system=compose_system(instructions, note, bool(tools), web, personal_instructions, style), tools=tools, web=web)
+            guard = StopGuard(tasks, [t.name for t in tools or []]) if tools else None
+            options = self._options(effort, model=model, system=compose_system(instructions, note, bool(tools), web, personal_instructions, style), tools=tools, web=web, guard=guard)
             stream = query(prompt=request, options=options)
             async with contextlib.aclosing(stream) as messages:
                 async for msg in messages:
@@ -524,9 +547,13 @@ class ClaudeSdkBackend:
                             final_text = "".join(b.text for b in msg.content if isinstance(b, TextBlock))
                         if searches:
                             searches.seen(msg.content)
+                        if guard:
+                            guard.observe(msg.content)
                     elif isinstance(msg, UserMessage):
                         if searches and isinstance(msg.content, list):
                             searches.seen(msg.content)
+                        if guard:
+                            guard.observe(msg.content)
                     elif isinstance(msg, RateLimitEvent):
                         info = limit_info(msg.rate_limit_info)
                         log.debug("Nutzungslimit gemeldet: %s", {k: getattr(msg.rate_limit_info, k, None) for k in ("status", "rate_limit_type", "utilization", "resets_at")})
@@ -560,6 +587,8 @@ class ClaudeSdkBackend:
                 searches.close()
         if not got_delta and final_text:
             yield final_text
+        if tasks is not None and tasks.open_items():
+            yield tasks.leftover_note()
 
     async def _complete(self, prompt: str, system: str, model: str, effort: str = "low") -> str:
         """Einmalige Anfrage ohne Streaming; liefert den Text oder wirft BackendError."""

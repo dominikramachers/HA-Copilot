@@ -890,5 +890,21 @@
  "Updateplan angelegt: {name}": "Update plan created: {name}",
  "Updateplan gelöscht: {name}": "Update plan deleted: {name}",
  "Updateplan geändert: {name}": "Update plan changed: {name}",
- "eigener Zeitplan eingeschaltet": "own schedule switched on"
+ "eigener Zeitplan eingeschaltet": "own schedule switched on",
+ "Ressourcen auflisten": "List resources",
+ "Ressourcen durchsuchen: {query}": "Search resources: {query}",
+ "Ressource lesen: {ident}": "Read resource: {ident}",
+ "Ressource {ident} ändern": "Change resource {ident}",
+ "Ressource {ident} löschen": "Delete resource {ident}",
+ "Sicherung lesen: {name}": "Read backup: {name}",
+ "Sicherungen auflisten": "List backups",
+ "Ressource {ident}: neue Adresse {url}": "Resource {ident}: new address {url}",
+ "Ressource {ident} ({tags}): {old} → {new} Zeichen": "Resource {ident} ({tags}): {old} → {new} characters",
+ "Verwendet in: {users}": "Used in: {users}",
+ "Keine Karte verwendet sie": "No card uses it",
+ "Verwendung nicht prüfbar": "Usage could not be checked",
+ "_Nicht abgeschlossen laut Aufgabenliste: {items}_": "_Not finished according to the task list: {items}_",
+ "Aufgabenliste: {done} von {total} erledigt": "Task list: {done} of {total} done",
+ "Vorgehen nachlesen: {topic}": "Read best practice: {topic}",
+ "Übersicht": "Overview"
 }
