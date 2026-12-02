@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.69.6
+
+Die Liste der Schritte unter einer Antwort ist ruhiger: Sie wirkte seit 0.69.5 zu auffällig.
+- **Schrittliste dezenter und kompakter (`style.css`).** Kein Hintergrund mehr, nur noch feine Rahmenlinien (`--line-2`); kleinere Schrift (13,5 px, Zusatzangaben 12,5 px), engere Zeilen (Innenabstand 6 px statt 11 px), gedämpfte Textfarbe. Der Anfrage-Block ist ohne Füllung, mit eigener feiner Linie, kleinerer Schrift und weniger Innenabstand. Betroffen sind `.act-list`, `.act-line`, `.act-row`, `.act-detail`, `.act-code`, `.act-label`, `.act-state`. Verhalten und Inhalt bleiben unverändert.
+- **Nachtrag:** Diese Änderung entstand als zweiter Commit auf dem Branch von 0.69.5, nachdem #143 schon gemergt war, und kam deshalb nicht in 0.69.5 an. Hinweis: Die Oberfläche wurde nicht im Browser geprüft.
+
 ## 0.69.5
 
 Die KI hält sich an das, was du verlangst: Sie sieht ihre Quelltexte ohne Größenlimit, führt eine Aufgabenliste mit Abschlussprüfung, kennt bewährte Home-Assistant-Vorgehensweisen, und die Oberfläche zeigt die Arbeit der KI wie Claude selbst.
