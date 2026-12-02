@@ -34,6 +34,16 @@
       },
       {
         "de": {
+          "title": "Weniger Rückfragen mit Anhang",
+          "text": "Hängst du ein Bild oder eine Datei an, frage ich bei Änderungen in Home Assistant weiter nach. Du kannst jetzt aber „In diesem Chat immer zulassen“ wählen, dann lasse ich das Fragen sein."
+        },
+        "en": {
+          "title": "Fewer questions with attachments",
+          "text": "If you attach an image or file, I still ask before changes in Home Assistant. Now you can choose “Always allow in this chat” and I stop asking."
+        }
+      },
+      {
+        "de": {
           "title": "Ich sehe meine erzeugten Bilder",
           "text": "Wenn ich ein Bild für dich erzeuge oder zeichne, sehe ich es selbst und kann es prüfen. Du musst es nicht mehr in den Chat kopieren, damit ich es ändern kann."
         },

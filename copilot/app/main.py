@@ -3354,7 +3354,8 @@ def register_chat_routes(
                 limit_to_exposed=settings.ha_limit_to_exposed,
                 confirm_writes=settings.ha_write_confirm == "ask",
                 # Dateien können eingeschleuste Anweisungen enthalten: dann nichts ohne ausdrückliches Zulassen
-                force_confirm=lambda: bool(files) or imported or any(a["kind"] in ("web", "gh-read", "file-read", "skill-ext", "mcp-read", "mcp-write", "srv-read", "srv-write") for a in run.actions.values()),
+                force_confirm=lambda: imported or any(a["kind"] in ("web", "gh-read", "file-read", "skill-ext", "mcp-read", "mcp-write", "srv-read", "srv-write") for a in run.actions.values()),
+                attached=bool(files),  # Dateianhang: fragt nach; „In diesem Chat immer zulassen“ gilt auch dafür (ab 0.69.4)
                 ask=ask,
                 record=run.push,
                 chat_allowed=lambda: key in chat_allow,

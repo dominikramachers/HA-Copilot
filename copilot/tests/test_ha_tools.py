@@ -1,5 +1,6 @@
 """Zugriff der KI auf Home Assistant: Stufen, Freigabe-Filter, Sperrlisten, Rückfragen."""
 import asyncio
+import contextlib
 import json
 
 import pytest
@@ -86,13 +87,13 @@ class Asker:
         return self.answer
 
 
-def box(ha, level, *, asker=None, exposed_only=True, confirm=True, force=False, chat=None, tmp=None):
+def box(ha, level, *, asker=None, exposed_only=True, confirm=True, force=False, chat=None, tmp=None, attached=False):
     chat = chat if chat is not None else set()
     events = []
     toolbox = HaToolbox(
         ha, level, limit_to_exposed=exposed_only, confirm_writes=confirm, force_confirm=force,
         ask=asker or Asker(), record=events.append,
-        chat_allowed=lambda: "k" in chat, allow_chat=lambda: chat.add("k"), backup_dir=tmp,
+        chat_allowed=lambda: "k" in chat, allow_chat=lambda: chat.add("k"), backup_dir=tmp, attached=attached,
     )
     toolbox.events = events
     return toolbox
@@ -248,6 +249,49 @@ def test_attachments_force_questions_even_with_always_allow():
     assert len(asker.asked) == 2 and ("scene", "c1") not in ha.configs
     assert all(offer is False for _, offer in asker.asked)  # nach Dateianhang kein „immer zulassen“
     assert not [c for c in ha.calls if c["type"] == "call_service"]
+
+
+def test_attachment_offers_allow_in_this_chat():
+    """Dateianhang fragt nach, bietet aber „In diesem Chat immer zulassen“ an; danach läuft es ohne Rückfrage (ab 0.69.4)."""
+    ha = FakeHa()
+    chat = set()
+    asker = Asker("allow_chat")
+    tb = box(ha, "write", asker=asker, confirm=False, attached=True, chat=chat)
+    run(tool(tb, "ha_save_config")({"kind": "scene", "id": "c1", "config": {"name": "x"}}))
+    run(tool(tb, "ha_call_service")({"domain": "light", "service": "turn_on", "entity_ids": ["light.kueche"]}))
+    run(tool(tb, "ha_save_config")({"kind": "scene", "id": "c2", "config": {"name": "y"}}))
+    assert asker.asked == [(asker.asked[0][0], True)]  # nur die erste Aktion fragt, mit dem dritten Knopf
+    assert ("scene", "c1") in ha.configs and ("scene", "c2") in ha.configs
+    assert [c for c in ha.calls if c["type"] == "call_service"]
+
+
+def test_attachment_offer_for_execute_but_never_for_foreign_content_or_sensitive():
+    ha = FakeHa()
+    asker = Asker("allow")
+    run(tool(box(ha, "execute", asker=asker, attached=True), "ha_call_service")({"domain": "light", "service": "turn_on", "entity_ids": ["light.kueche"]}))
+    assert [offer for _, offer in asker.asked] == [True]
+    # Fremde Inhalte (Web, GitHub …): fragt immer, ohne dritten Knopf, auch wenn der Chat sonst erlaubt ist
+    asker = Asker("allow")
+    tb = box(ha, "write", asker=asker, force=True, attached=True, chat={"k"})
+    run(tool(tb, "ha_save_config")({"kind": "scene", "id": "c3", "config": {"name": "z"}}))
+    assert [offer for _, offer in asker.asked] == [False]
+    # Schloss: fragt immer, auch mit „im Chat immer“
+    asker = Asker("allow")
+    run(tool(box(ha, "execute", asker=asker, attached=True, chat={"k"}), "ha_call_service")({"domain": "lock", "service": "unlock", "entity_ids": ["lock.haustuer"]}))
+    assert len(asker.asked) == 1
+
+
+def test_read_only_ws_commands_do_not_ask():
+    ha = FakeHa()
+    asker = Asker("deny")
+    tb = box(ha, "write", asker=asker)
+    for kind in ("lovelace/resources", "lovelace/dashboards/list", "logbook/get_events", "config/area_registry/list", "get_states"):
+        with contextlib.suppress(ToolError):  # der Fake kennt die Befehle nicht; es zählt nur, dass nicht gefragt wird
+            run(tool(tb, "ha_ws")({"type": kind}))
+    assert asker.asked == []
+    with contextlib.suppress(ToolError):
+        run(tool(tb, "ha_ws")({"type": "lovelace/resources/create", "data": {"url": "/local/x.js", "res_type": "module"}}))
+    assert len(asker.asked) == 1
 
 
 def test_delete_and_dashboard_and_ws_denylist(tmp_path):
