@@ -4880,32 +4880,83 @@ function openPasted(file) {
 // Jeder Anhang ist eine gleich große Karte (wie bei Claude): eingefügter Text zeigt seinen Anfang, ein Bild sich selbst, andere
 // Dateien Symbol und Namen. Unten links steht die Art („Eingefügt“, „Bild“, „PDF“ …), rechts bei eingefügtem Text der Stift.
 // Antippen öffnet Text oder Bild in einem Fenster; der Stift (nur vor dem Senden) bearbeitet den Text.
-function openImage(file) {
+function openImage(file, group = [file]) {
+  const images = group.filter((f) => f.kind === "image");
+  if (!images.includes(file)) images.push(file);
+  const many = images.length > 1;
+  let index = images.indexOf(file);
   let url = "";
-  if (file.blob) url = URL.createObjectURL(file.blob);
+  const subText = (f) => [f.size ? formatSize(f.size) : "", many ? `${index + 1}/${images.length}` : ""].filter(Boolean).join(" · ");
+  let show = () => {};
   openSheet({
     title: file.name,
-    sub: file.size ? formatSize(file.size) : "",
+    sub: subText(file),
     ok: tr("Schließen"),
     wide: true,
     panel: (body) => {
-      if (url || file.thumb) {
-        const img = node("img", "image-view");
-        img.alt = file.name;
-        img.src = url || file.thumb;
-        body.append(img);
-      } else {
-        body.append(node("p", "image-gone", tr("Das Bild liegt nicht mehr vor. Es wurde nur für die Antwort der KI verwendet.")));
+      const stage = node("div", "image-stage");
+      const draw = (f) => {
+        if (url) { URL.revokeObjectURL(url); url = ""; }
+        stage.querySelector(".image-view, .image-gone")?.remove();
+        if (f.blob) url = URL.createObjectURL(f.blob);
+        if (url || f.thumb) {
+          const img = node("img", "image-view");
+          img.alt = f.name;
+          img.src = url || f.thumb;
+          img.draggable = false;
+          stage.prepend(img);
+        } else {
+          stage.prepend(node("p", "image-gone", tr("Das Bild liegt nicht mehr vor. Es wurde nur für die Antwort der KI verwendet.")));
+        }
+      };
+      show = (i) => {
+        index = (i + images.length) % images.length;
+        const f = images[index];
+        $("sheet-title").textContent = f.name;
+        $("sheet-sub").textContent = subText(f);
+        draw(f);
+      };
+      draw(file);
+      body.append(stage);
+      if (many) {
+        const nav = (label, cls, step) => {
+          const b = node("button", `image-nav ${cls}`);
+          b.type = "button";
+          b.title = label;
+          b.setAttribute("aria-label", label);
+          b.append(icon("chevron"));
+          b.addEventListener("click", () => show(index + step));
+          return b;
+        };
+        stage.append(nav(tr("Vorheriges Bild"), "prev flip", -1), nav(tr("Nächstes Bild"), "next", 1));
+        // Wischen am Handy: nach links = nächstes, nach rechts = vorheriges Bild
+        let from = null;
+        stage.addEventListener("touchstart", (event) => { from = event.touches.length === 1 ? event.touches[0].clientX : null; }, { passive: true });
+        stage.addEventListener("touchend", (event) => {
+          if (from === null) return;
+          const dx = event.changedTouches[0].clientX - from;
+          from = null;
+          if (Math.abs(dx) > 50) show(index + (dx < 0 ? 1 : -1));
+        }, { passive: true });
       }
     },
   });
-  if (url) {
-    const release = new MutationObserver(() => { if ($("sheet").hidden) { URL.revokeObjectURL(url); release.disconnect(); } });
-    release.observe($("sheet"), { attributes: true, attributeFilter: ["hidden"] });
-  }
+  const onKey = (event) => {
+    if (!many || $("sheet").hidden || /^(INPUT|TEXTAREA)$/.test(event.target?.tagName || "")) return;
+    if (event.key === "ArrowLeft") { event.preventDefault(); show(index - 1); }
+    else if (event.key === "ArrowRight") { event.preventDefault(); show(index + 1); }
+  };
+  document.addEventListener("keydown", onKey);
+  const release = new MutationObserver(() => {
+    if (!$("sheet").hidden) return;
+    if (url) URL.revokeObjectURL(url);
+    document.removeEventListener("keydown", onKey);
+    release.disconnect();
+  });
+  release.observe($("sheet"), { attributes: true, attributeFilter: ["hidden"] });
 }
 
-function attachCard(file, { onEdit = null, onRemove = null } = {}) {
+function attachCard(file, { onEdit = null, onRemove = null, group = null } = {}) {
   const pasted = !!(file.pasted && file.text);
   const isImage = file.kind === "image";
   const card = node("div", `paste-card${isImage ? " is-image" : ""}${pasted ? "" : isImage ? "" : " is-file"}`);
@@ -4936,7 +4987,7 @@ function attachCard(file, { onEdit = null, onRemove = null } = {}) {
   if (onEdit && pasted) foot.append(button("paste-btn", "edit", tr("Eingefügten Text bearbeiten"), onEdit));
   card.append(foot);
   if (onRemove) card.append(button("paste-x", "close", tr("{0} entfernen", file.name), onRemove));
-  const open = pasted ? () => openPasted(file) : isImage ? () => openImage(file) : null;
+  const open = pasted ? () => openPasted(file) : isImage ? () => openImage(file, group || [file]) : null;
   if (open) {
     card.tabIndex = 0;
     card.setAttribute("role", "button");
@@ -4973,8 +5024,8 @@ function editPasted(file, after) {
   });
 }
 
-function fileChip(file, removable) {
-  return attachCard(file, removable ? { onEdit: () => editPasted(file, renderTray), onRemove: () => removeFile(file) } : {});
+function fileChip(file, removable, group = null) {
+  return attachCard(file, { group, ...(removable ? { onEdit: () => editPasted(file, renderTray), onRemove: () => removeFile(file) } : {}) });
 }
 
 // Aktionen der KI (Home Assistant, Server, Web, Dateien …): eine Zeile mit Zusammenfassung und Pfeil, aufgeklappt die ganze Liste (wie bei Claude).
@@ -6358,7 +6409,7 @@ function userMessage(text, files = [], meta = {}) {
   group.dataset.at = meta.at || new Date().toISOString();
   if (files.length) {
     const row = node("div", "msg-files");
-    for (const f of files) row.append(fileChip(f, false));
+    for (const f of files) row.append(fileChip(f, false, files));
     group.append(row);
   }
   const bubble = node("div", "msg user");
@@ -6965,7 +7016,7 @@ function removeFile(file) {
 
 function renderTray() {
   const tray = $("attach-tray");
-  tray.replaceChildren(...state.files.map((f) => fileChip(f, true)));
+  tray.replaceChildren(...state.files.map((f) => fileChip(f, true, state.files)));
   tray.hidden = state.files.length === 0;
   $("input").placeholder = composerPlaceholder();
 }

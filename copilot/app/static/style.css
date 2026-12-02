@@ -520,6 +520,16 @@ button.img-card:disabled { opacity: .55; cursor: default; }
 .paste-file-name { font-size: 12.5px; font-weight: 600; line-height: 1.25; color: var(--text); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .image-view { display: block; max-width: 100%; max-height: min(66dvh, 640px); margin: 0 auto 12px; border-radius: var(--r-2); }
 .image-gone { margin: 0 0 12px; color: var(--text-2); }
+/* Mehrere Bilder einer Nachricht: Pfeile links und rechts im Bild (ab 0.69.4) */
+.image-stage { position: relative; }
+.image-stage .image-view { margin-bottom: 0; }
+.image-nav { position: absolute; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: #f2f4f7; background: rgba(12, 14, 18, .62); backdrop-filter: blur(6px); transition: background .15s; }
+.image-nav:hover { background: rgba(12, 14, 18, .85); }
+.image-nav:focus-visible { outline: 2px solid var(--accent, #fff); outline-offset: 2px; }
+.image-nav.prev { left: 8px; }
+.image-nav.next { right: 8px; }
+.image-nav .icon { width: 22px; height: 22px; }
+.image-nav.flip .icon { transform: scaleX(-1); }
 .paste-card.viewable:hover { border-color: var(--line-2); }
 .paste-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .paste-snippet { flex: 1; min-height: 0; overflow: hidden; font: 11px/1.35 var(--mono, ui-monospace, monospace); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }

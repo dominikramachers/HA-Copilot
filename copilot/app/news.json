@@ -14,6 +14,16 @@
       },
       {
         "de": {
+          "title": "Zwischen Bildern blättern",
+          "text": "Hast du mehrere Bilder an eine Nachricht gehängt, kannst du im Fenster mit Pfeilen oder den Pfeiltasten zwischen ihnen wechseln. Am Handy wischst du."
+        },
+        "en": {
+          "title": "Flip between images",
+          "text": "If you attached several images to a message, you can switch between them in the window with the arrows or arrow keys. On a phone you swipe."
+        }
+      },
+      {
+        "de": {
           "title": "Ich sehe meine erzeugten Bilder",
           "text": "Wenn ich ein Bild für dich erzeuge oder zeichne, sehe ich es selbst und kann es prüfen. Du musst es nicht mehr in den Chat kopieren, damit ich es ändern kann."
         },
