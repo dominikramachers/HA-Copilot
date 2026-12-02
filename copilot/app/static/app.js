@@ -1566,8 +1566,34 @@ async function moveChatTo(chat, target) {
     target = project.id;
   }
   if ((target || null) === chat.project_id) return;
+  let take = null;
+  if (chat.project_id && target) {  // Notizen und Gedächtnis, die die KI in diesem Chat angelegt hat: mitnehmen?
+    take = await askTakeContext(chat);
+    if (take === undefined) return;
+  }
   if (target) { ui.openProjects.add(target); ui.projectsOpen = true; saveUi(); }
-  await changeChat(chat, { project_id: target || null }, tr("Verschieben hat nicht geklappt."));
+  await changeChat(chat, { project_id: target || null, ...(take ? { take_context: take } : {}) }, tr("Verschieben hat nicht geklappt."));
+}
+
+// Gibt "move", "copy" oder null (nicht mitnehmen) zurück; undefined, wenn die Person das Verschieben abbricht. Ohne eigene Einträge des Chats wird nicht gefragt.
+async function askTakeContext(chat) {
+  let found = null;
+  try { found = await api(`api/chats/${encodeURIComponent(chat.id)}/context`); } catch { return null; }
+  const parts = [];
+  if (found?.notes?.length) parts.push(tr("Notizen: {0}", found.notes.length));
+  if (found?.memories?.length) parts.push(tr("Gedächtnis: {0}", found.memories.length));
+  if (!parts.length) return null;
+  const choice = await openSheet({
+    title: tr("Notizen und Gedächtnis mitnehmen?"),
+    sub: tr("Aus diesem Chat stammen: {0}", parts.join(" · ")),
+    items: [
+      { value: "move", icon: "folder", label: tr("Mitnehmen (ins neue Projekt verschieben)") },
+      { value: "copy", icon: "copy", label: tr("Kopieren (bleiben auch im alten Projekt)") },
+      { value: "none", icon: "chat", label: tr("Nicht mitnehmen") },
+    ],
+  });
+  if (choice === null) return undefined;
+  return choice === "none" ? null : choice;
 }
 
 // „Projekt erstellen“: Name, kurze Beschreibung und, wenn man möchte, gleich Dateien als Kontext (wie bei Claude). Gibt das neue Projekt zurück oder ``null``.
@@ -6637,6 +6663,14 @@ function initSideSwipe() {
 }
 
 function initFollow() {
+  // Zweite Sicherung neben dem CSS (`overflow: clip`): Die Seite selbst gehört nie verschoben. Passiert es doch (Fokus, scrollIntoView), geht sie sofort zurück.
+  // Nur mit Maus und Tastatur: Am Handy schiebt iOS die Seite bewusst für die Bildschirmtastatur, das bleibt unangetastet.
+  if (window.matchMedia("(pointer: fine)").matches) {
+    window.addEventListener("scroll", () => {
+      const page = document.scrollingElement;
+      if (page && (page.scrollTop || page.scrollLeft)) page.scrollTo(0, 0);
+    }, { passive: true });
+  }
   const box = $("messages");
   const leave = () => { follow.on = false; };
   box.addEventListener("wheel", (event) => { if (event.deltaY < 0) leave(); }, { passive: true });

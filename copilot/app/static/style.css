@@ -1,6 +1,9 @@
 /* HA Copilot – Oberfläche (Tokens in theme.css). */
 
-.app { display: flex; height: 100dvh; }
+.app { display: flex; height: 100dvh; overflow: clip; }
+/* Die Seite selbst scrollt nie, nur Chat, Seitenleiste und Fenster haben eigene Rollflächen. Ohne diese Sicherung konnte die ganze Oberfläche
+   nach oben rutschen (unten leere Fläche), wenn der Browser beim Antworten etwas „ins Bild holt“; `overflow: clip` lässt das auch per Skript nicht zu. */
+html:has(.app), body:has(.app) { overflow: hidden; overscroll-behavior: none; }
 
 /* ---------- Seitenleiste ---------- */
 .sidebar {

@@ -1622,5 +1622,12 @@
  "Server anzeigen": "Show servers",
  "So geht es deinen Servern auf einen Blick. Neue Server erscheinen hier zuerst als „Ausstehend“, bis du sie bestätigst.": "How your servers are doing at a glance. New servers first appear here as “Pending” until you confirm them.",
  "Was auf deinen Servern passiert ist: was die KI angesehen oder geändert hat und was die automatischen Updates gemacht haben.": "What has happened on your servers: what the AI looked at or changed and what the automatic updates did.",
- "Diese Pakete habe ich nicht für automatische Updates vorgesehen, damit nichts kaputtgeht. Mit dem Häkchen nimmst du sie dazu.": "I have not planned these packages for automatic updates so that nothing breaks. Use the checkbox to add them."
+ "Diese Pakete habe ich nicht für automatische Updates vorgesehen, damit nichts kaputtgeht. Mit dem Häkchen nimmst du sie dazu.": "I have not planned these packages for automatic updates so that nothing breaks. Use the checkbox to add them.",
+ "Notizen: {0}": "Notes: {0}",
+ "Gedächtnis: {0}": "Memory: {0}",
+ "Aus diesem Chat stammen: {0}": "These come from this chat: {0}",
+ "Notizen und Gedächtnis mitnehmen?": "Take notes and memory along?",
+ "Mitnehmen (ins neue Projekt verschieben)": "Take along (move to the new project)",
+ "Kopieren (bleiben auch im alten Projekt)": "Copy (they also stay in the old project)",
+ "Nicht mitnehmen": "Leave behind"
 }
