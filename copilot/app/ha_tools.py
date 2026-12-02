@@ -28,6 +28,8 @@ from .ha_client import HaApi, HaApiError
 log = logging.getLogger("copilot.hatools")
 
 RANK = {"none": 0, "read": 1, "execute": 2, "write": 3}
+# Lesende HA-Befehle ohne „list“/„get“ im Namen: fragen nicht nach und zählen nicht als Änderung
+READ_WS = frozenset({"lovelace/resources", "lovelace/dashboards/list", "config/auth/list", "search/related", "logbook/get_events"})
 MAX_OUTPUT_CHARS = 30_000
 MAX_BIG_OUTPUT_CHARS = 150_000  # Dashboards und Konfigurationen
 BACKUP_KEEP = 60
@@ -137,12 +139,15 @@ class HaToolbox:
         allow_chat: Callable[[], None],
         backup_dir: Path | None = None,
         next_id: Callable[[], int] | None = None,
+        attached: bool | Callable[[], bool] = False,
     ) -> None:
         self.ha = ha
         self.level = level if level in RANK else "none"
         self.filtered = limit_to_exposed and RANK[self.level] < RANK["write"]
         self.confirm_writes = confirm_writes
         self._force_confirm = force_confirm  # Dateianhang oder fremde Inhalte (Web, GitHub) in dieser Antwort: nichts ohne Rückfrage
+        # Die Nachricht hat einen Dateianhang: Geräte bedienen und Ändern fragen nach, solange die Person nicht „In diesem Chat immer zulassen“ gewählt hat (ab 0.69.4)
+        self._attached = attached
         self._ask = ask
         self._record = record
         self._chat_allowed = chat_allowed
@@ -207,6 +212,10 @@ class HaToolbox:
         self._record({"type": "tool", "id": tid, "label": label, "status": status, "kind": kind, "note": note})
 
     @property
+    def attached(self) -> bool:
+        return bool(self._attached() if callable(self._attached) else self._attached)
+
+    @property
     def force_confirm(self) -> bool:
         return bool(self._force_confirm() if callable(self._force_confirm) else self._force_confirm)
 
@@ -226,17 +235,19 @@ class HaToolbox:
             self._seq += 1
             tid = self._seq
         need = False
+        # Dateianhang: fragt nach, außer die Person hat in diesem Chat „immer zulassen“ gewählt. Fremde Inhalte (Web, GitHub …) und Sensibles fragen immer.
+        attach_ask = self.attached and not self._chat_allowed()
         if kind == "execute":
-            need = sensitive or self.force_confirm
+            need = sensitive or self.force_confirm or attach_ask
         elif kind == "write":
-            need = sensitive or self.force_confirm or (self.confirm_writes and not self._chat_allowed())
+            need = sensitive or self.force_confirm or ((self.confirm_writes or self.attached) and not self._chat_allowed())
         if kind == "read":
             self._event(tid, label, "running", kind)
         else:
             self._event(tid, label, "waiting" if need else "running", kind)
         try:
             if need:
-                offer_chat = kind == "write" and not sensitive and not self.force_confirm
+                offer_chat = (kind == "write" or attach_ask) and not sensitive and not self.force_confirm
                 decision = await self._ask(label, details, offer_chat)
                 if decision == "allow_chat" and offer_chat:
                     self._allow_chat()
@@ -654,7 +665,7 @@ class HaToolbox:
         async def action() -> str:
             return self._wrap(_json(await self.ha.call({"type": kind, **data}), MAX_OUTPUT_CHARS))
 
-        mutating = not re.search(r"/(list|get|info|status)$", kind)
+        mutating = not (re.search(r"(^|/)(list|get|info|status)(_[a-z_]+)?$", kind) or kind in READ_WS)
         return await self._run(tr("HA-Befehl {kind}", kind=kind)[:100], "write" if mutating else "read", action, details=details)
 
     # ---------------------------------------------------------------- Beschreibung

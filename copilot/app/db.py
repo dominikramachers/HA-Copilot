@@ -616,7 +616,7 @@ DEVICE_MAX_DAYS = 180  # harte Obergrenze für ein Gerät seit dem Anlegen, dana
 DEVICE_GRACE_SECONDS = 300  # nach einer Erneuerung gilt das alte Token noch kurz (verlorene Antwort, Doppelaufruf)
 DEVICE_KEEP_DAYS = 30  # gesperrte oder abgelaufene Geräte bleiben so lange in der Liste
 DEVICE_PREFIX = "hcd_"
-SCHEMA_VERSION = 39  # 38: automatische Aktualisierung der Server (server_autoupdate, _overrides, _seen, _runs); 37: Zertifikatserneuerung der Server (servers.prev_cert_hash, cert_renewed_at: das alte Zertifikat gilt kurz weiter); 36: Linux-Server (servers, server_keys, server_audit: Hub im Add-on, Registrierungsschlüssel, Protokoll); 35: Projektbeschreibung (projects.description, nur zur Anzeige in der Projektansicht); 34: zuletzt gesehenes HA-Theme je Person (profiles.ha_look, JSON); 33: ablaufende GitHub-Tokens (github_accounts.refresh, expires_at: Erneuerungs-Token verschlüsselt, Ablaufzeit); 32: Hintergrund-Design je Person (profiles.design); 31: App-Zugang (devices: Geräte der mobilen App mit Token-Hash, sessions.device_id); 30: Artefakte teilen (artifact_shares, artifact_share_access); 29: Artefakte (artifacts, artifact_versions); 28: Fassungen der letzten Antwort (answer_versions, chats.answer_seq); 27: Verbrauchsprotokoll (usage_events je Aufruf, usage_daily als Tagessumme älterer Einträge); 26: Schreibstile (styles, chats.style_id, profiles.default_style); 25: Archiv (chats.archived_at: archivierte Chats verschwinden aus den Listen, bleiben aber auffindbar); 24: Freigaben in der Instanz nur mit Link (share_access: wer den Link geöffnet hat; chat_shares.opens: Abrufe des öffentlichen Links); 23: geteilte Chats (chat_shares, chats.imported), Gedächtnis je Projekt (project_memories), Herkunft der Gedächtniseinträge (origin) und Originaldateien im Projekt (knowledge.file_id, file_size, mime, origin); 22: Standardmodell je Person (profiles.default_model) und Tokenzähler je Person, Monat und Anbieter (token_usage); 21: Art des Chats (chats.kind: 'voice' = Sprachgespräch außerhalb eines Chats, nicht in der Liste); 20: persönliche GitHub-Konten (github_accounts, Token verschlüsselt); 19: Plugins/Pakete je Person (plugins); 18: eigene Anweisungen je Person (profiles.instructions); 17: Logos der Konnektoren (connector_icons); 16: Konnektoren (connectors, connector_accounts); 15: Skills (skills, skill_files); 14: Bildzähler je Person und Monat (image_usage); 13: Herkunft der Dateien (outfiles.origin: angehängt oder erzeugt); 12: geplante Aufgaben (schedules, chats.schedule_id); 11: Modell je Chat; 10: erzeugte Dateien (outfiles); 9: Zustandstabelle (Stand des Smarthome-Überblicks); 8: Projektkontext und Gedächtnis; 7: Aktionsprotokoll der Antworten (HA-Werkzeuge); 2: Projekte, Anpinnen, Zusammenfassungen; 3: Anhang-Angaben; 4: Projektanweisungen; 5: Name/HA-Benutzer automatischer Profile; 6: Lesestatus der Chats (siehe Store._migrate)
+SCHEMA_VERSION = 40  # 40: Herkunfts-Chat der Projektnotizen und Projektgedächtnis-Einträge (knowledge.chat_id, project_memories.chat_id: beim Verschieben eines Chats fragt die Oberfläche, ob sie mitkommen); 38: automatische Aktualisierung der Server (server_autoupdate, _overrides, _seen, _runs); 37: Zertifikatserneuerung der Server (servers.prev_cert_hash, cert_renewed_at: das alte Zertifikat gilt kurz weiter); 36: Linux-Server (servers, server_keys, server_audit: Hub im Add-on, Registrierungsschlüssel, Protokoll); 35: Projektbeschreibung (projects.description, nur zur Anzeige in der Projektansicht); 34: zuletzt gesehenes HA-Theme je Person (profiles.ha_look, JSON); 33: ablaufende GitHub-Tokens (github_accounts.refresh, expires_at: Erneuerungs-Token verschlüsselt, Ablaufzeit); 32: Hintergrund-Design je Person (profiles.design); 31: App-Zugang (devices: Geräte der mobilen App mit Token-Hash, sessions.device_id); 30: Artefakte teilen (artifact_shares, artifact_share_access); 29: Artefakte (artifacts, artifact_versions); 28: Fassungen der letzten Antwort (answer_versions, chats.answer_seq); 27: Verbrauchsprotokoll (usage_events je Aufruf, usage_daily als Tagessumme älterer Einträge); 26: Schreibstile (styles, chats.style_id, profiles.default_style); 25: Archiv (chats.archived_at: archivierte Chats verschwinden aus den Listen, bleiben aber auffindbar); 24: Freigaben in der Instanz nur mit Link (share_access: wer den Link geöffnet hat; chat_shares.opens: Abrufe des öffentlichen Links); 23: geteilte Chats (chat_shares, chats.imported), Gedächtnis je Projekt (project_memories), Herkunft der Gedächtniseinträge (origin) und Originaldateien im Projekt (knowledge.file_id, file_size, mime, origin); 22: Standardmodell je Person (profiles.default_model) und Tokenzähler je Person, Monat und Anbieter (token_usage); 21: Art des Chats (chats.kind: 'voice' = Sprachgespräch außerhalb eines Chats, nicht in der Liste); 20: persönliche GitHub-Konten (github_accounts, Token verschlüsselt); 19: Plugins/Pakete je Person (plugins); 18: eigene Anweisungen je Person (profiles.instructions); 17: Logos der Konnektoren (connector_icons); 16: Konnektoren (connectors, connector_accounts); 15: Skills (skills, skill_files); 14: Bildzähler je Person und Monat (image_usage); 13: Herkunft der Dateien (outfiles.origin: angehängt oder erzeugt); 12: geplante Aufgaben (schedules, chats.schedule_id); 11: Modell je Chat; 10: erzeugte Dateien (outfiles); 9: Zustandstabelle (Stand des Smarthome-Überblicks); 8: Projektkontext und Gedächtnis; 7: Aktionsprotokoll der Antworten (HA-Werkzeuge); 2: Projekte, Anpinnen, Zusammenfassungen; 3: Anhang-Angaben; 4: Projektanweisungen; 5: Name/HA-Benutzer automatischer Profile; 6: Lesestatus der Chats (siehe Store._migrate)
 INSTRUCTIONS_MAX = 4000
 DESCRIPTION_MAX = 300  # Zeichen der Projektbeschreibung
 CHAT_FIELDS = "id, title, created_at, updated_at, pinned_at, archived_at, project_id, unread, model, style_id, schedule_id, kind, imported"
@@ -771,6 +771,18 @@ def _require(profile_id: str) -> str:
     return profile_id
 
 
+
+def _free_name(name: str, taken: set[str], split_ext: bool) -> str:
+    """``name``, wenn frei (ohne Beachtung der Groß-/Kleinschreibung), sonst mit „ (2)“, „ (3)“ … vor der Dateiendung."""
+    lowered = {t.lower() for t in taken}
+    if name.lower() not in lowered:
+        return name
+    stem, dot, ext = name.rpartition(".") if split_ext and "." in name.rsplit("/", 1)[-1] else (name, "", "")
+    number = 2
+    while f"{stem} ({number}){dot}{ext}".lower() in lowered:
+        number += 1
+    return f"{stem} ({number}){dot}{ext}"
+
 class Store:
     def __init__(self, path: Path | str) -> None:
         self._lock = threading.RLock()
@@ -853,6 +865,10 @@ class Store:
         if "origin" not in memory_columns:  # Herkunft: '' unbekannt, said = von der Person gesagt, inferred = von der KI abgeleitet, manual = selbst eingetragen, import
             self._conn.execute("ALTER TABLE memories ADD COLUMN origin TEXT NOT NULL DEFAULT ''")
         self._conn.executescript(PROJECT_MEMORY_SCHEMA)
+        if "chat_id" not in knowledge_columns:  # Chat, in dem die KI die Notiz angelegt hat (leer = hochgeladen oder älter)
+            self._conn.execute("ALTER TABLE knowledge ADD COLUMN chat_id TEXT")
+        if "chat_id" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(project_memories)")}:
+            self._conn.execute("ALTER TABLE project_memories ADD COLUMN chat_id TEXT")
         self._conn.executescript(SHARES_SCHEMA)
         share_columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(chat_shares)")}
         if "opens" not in share_columns:  # Abrufe des öffentlichen Links (ältere Freigaben ab 0.56.0)
@@ -1468,6 +1484,69 @@ class Store:
                 )
         return cur.rowcount == 1
 
+    def chat_context(self, profile_id: str, chat_id: str) -> dict[str, list[dict[str, Any]]]:
+        """Notizen und Gedächtniseinträge im Projekt des Chats, die die KI in diesem Chat angelegt hat (nur Text, keine Dateien)."""
+        _require(profile_id)
+        with self._lock:
+            row = self._conn.execute("SELECT project_id FROM chats WHERE id = ? AND profile_id = ?", (chat_id, profile_id)).fetchone()
+            project_id = row["project_id"] if row else None
+            if not project_id:
+                return {"notes": [], "memories": []}
+            notes = self._conn.execute(
+                "SELECT id, name FROM knowledge WHERE project_id = ? AND profile_id = ? AND chat_id = ? AND file_id IS NULL ORDER BY name",
+                (project_id, profile_id, chat_id),
+            ).fetchall()
+            memories = self._conn.execute(
+                "SELECT id, topic FROM project_memories WHERE project_id = ? AND profile_id = ? AND chat_id = ? ORDER BY topic COLLATE NOCASE",
+                (project_id, profile_id, chat_id),
+            ).fetchall()
+        return {"notes": [dict(r) for r in notes], "memories": [dict(r) for r in memories]}
+
+    def take_chat_context(self, profile_id: str, chat_id: str, source_project: str, target_project: str, mode: str) -> dict[str, int]:
+        """Notizen und Gedächtniseinträge des Chats in ein anderes Projekt verschieben (``move``) oder kopieren (``copy``).
+
+        Gleicher Name oder gleiches Thema im Ziel: Der vorhandene Eintrag bleibt unverändert, der mitgenommene bekommt „ (2)“, „ (3)“ …
+        """
+        _require(profile_id)
+        if mode not in ("move", "copy"):
+            raise ValueError("mode muss move oder copy sein")
+        counts = {"notes": 0, "memories": 0}
+        now = _now()
+        with self._lock, self._conn:
+            if not (self._owns_project_locked(profile_id, source_project) and self._owns_project_locked(profile_id, target_project)):
+                return counts
+            taken = {r["name"] for r in self._conn.execute("SELECT name FROM knowledge WHERE project_id = ?", (target_project,))}
+            for row in self._conn.execute(
+                "SELECT id, name, content, origin FROM knowledge WHERE project_id = ? AND profile_id = ? AND chat_id = ? AND file_id IS NULL ORDER BY name",
+                (source_project, profile_id, chat_id),
+            ).fetchall():
+                name = _free_name(row["name"], taken, split_ext=True)
+                taken.add(name)
+                if mode == "move":
+                    self._conn.execute("UPDATE knowledge SET project_id = ?, name = ?, updated_at = ? WHERE id = ?", (target_project, name, now, row["id"]))
+                else:
+                    self._conn.execute(
+                        "INSERT INTO knowledge (profile_id, project_id, name, content, created_at, updated_at, origin, chat_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (profile_id, target_project, name, row["content"], now, now, row["origin"], chat_id),
+                    )
+                counts["notes"] += 1
+            topics = {r["topic"] for r in self._conn.execute("SELECT topic FROM project_memories WHERE project_id = ?", (target_project,))}
+            for row in self._conn.execute(
+                "SELECT id, topic, content, author, origin FROM project_memories WHERE project_id = ? AND profile_id = ? AND chat_id = ? ORDER BY topic COLLATE NOCASE",
+                (source_project, profile_id, chat_id),
+            ).fetchall():
+                topic = _free_name(row["topic"], topics, split_ext=False)
+                topics.add(topic)
+                if mode == "move":
+                    self._conn.execute("UPDATE project_memories SET project_id = ?, topic = ?, updated_at = ? WHERE id = ?", (target_project, topic, now, row["id"]))
+                else:
+                    self._conn.execute(
+                        "INSERT INTO project_memories (profile_id, project_id, topic, content, author, origin, created_at, updated_at, chat_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (profile_id, target_project, topic, row["content"], row["author"], row["origin"], now, now, chat_id),
+                    )
+                counts["memories"] += 1
+        return counts
+
     def move_chat(self, profile_id: str, chat_id: str, project_id: str | None) -> bool:
         """Chat in ein Projekt legen (oder mit None herausnehmen). False, wenn Chat oder Projekt nicht passen."""
         _require(profile_id)
@@ -1610,7 +1689,7 @@ class Store:
     # ------------------------------------------------------------ Projektkontext
 
     def add_knowledge(
-        self, profile_id: str, project_id: str, name: str, content: str, *, data: bytes | None = None, mime: str = "", origin: str = "upload"
+        self, profile_id: str, project_id: str, name: str, content: str, *, data: bytes | None = None, mime: str = "", origin: str = "upload", chat_id: str = ""
     ) -> dict[str, Any] | None:
         """Datei zum Kontext eines Projekts hinzufügen; gleicher Name ersetzt die alte Fassung.
 
@@ -1637,11 +1716,11 @@ class Store:
                     os.replace(partial, target)
                 try:
                     self._conn.execute(
-                        "INSERT INTO knowledge (profile_id, project_id, name, content, created_at, updated_at, file_id, file_size, mime, origin) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        "INSERT INTO knowledge (profile_id, project_id, name, content, created_at, updated_at, file_id, file_size, mime, origin, chat_id) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                         "ON CONFLICT(project_id, name) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at, "
-                        "file_id = excluded.file_id, file_size = excluded.file_size, mime = excluded.mime, origin = excluded.origin",
-                        (profile_id, project_id, name, content, now, now, file_id, len(data) if data is not None else 0, mime, origin if data is not None else "upload"),
+                        "file_id = excluded.file_id, file_size = excluded.file_size, mime = excluded.mime, origin = excluded.origin, chat_id = excluded.chat_id",
+                        (profile_id, project_id, name, content, now, now, file_id, len(data) if data is not None else 0, mime, origin if data is not None else "upload", chat_id or None),
                     )
                 except sqlite3.Error:
                     if file_id:
@@ -2381,7 +2460,7 @@ class Store:
         return self._conn.execute("SELECT 1 FROM projects WHERE id = ? AND profile_id = ?", (project_id, profile_id)).fetchone() is not None
 
     def project_memory_save(
-        self, profile_id: str, project_id: str, topic: str, content: str, author: str = "", origin: str = ""
+        self, profile_id: str, project_id: str, topic: str, content: str, author: str = "", origin: str = "", chat_id: str = ""
     ) -> dict[str, Any] | None:
         _require(profile_id)
         origin = origin if origin in MEMORY_ORIGINS else ""
@@ -2390,9 +2469,10 @@ class Store:
             if not self._owns_project_locked(profile_id, project_id):
                 return None
             self._conn.execute(
-                "INSERT INTO project_memories (profile_id, project_id, topic, content, author, origin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(project_id, topic) DO UPDATE SET content = excluded.content, author = excluded.author, origin = excluded.origin, updated_at = excluded.updated_at",
-                (profile_id, project_id, topic, content, author, origin, now, now),
+                "INSERT INTO project_memories (profile_id, project_id, topic, content, author, origin, created_at, updated_at, chat_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(project_id, topic) DO UPDATE SET content = excluded.content, author = excluded.author, origin = excluded.origin, updated_at = excluded.updated_at, "
+                "chat_id = CASE WHEN excluded.chat_id IS NULL THEN project_memories.chat_id ELSE excluded.chat_id END",
+                (profile_id, project_id, topic, content, author, origin, now, now, chat_id or None),
             )
             row = self._conn.execute(
                 "SELECT id, topic, content, author, origin, created_at, updated_at FROM project_memories WHERE project_id = ? AND topic = ? COLLATE NOCASE",

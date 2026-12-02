@@ -1,5 +1,90 @@
 [
   {
+    "version": "0.69.4",
+    "items": [
+      {
+        "de": {
+          "title": "Notizen ziehen mit um",
+          "text": "Verschiebst du einen Chat in ein anderes Projekt, frage ich, ob ich die Notizen und das Gedächtnis mitnehmen soll, die ich in diesem Chat angelegt habe."
+        },
+        "en": {
+          "title": "My notes move along",
+          "text": "When you move a chat to another project, I ask whether I should take along the notes and memory entries that I created in that chat."
+        }
+      },
+      {
+        "de": {
+          "title": "Zwischen Bildern blättern",
+          "text": "Hast du mehrere Bilder an eine Nachricht gehängt, kannst du im Fenster mit Pfeilen oder den Pfeiltasten zwischen ihnen wechseln. Am Handy wischst du."
+        },
+        "en": {
+          "title": "Flip between images",
+          "text": "If you attached several images to a message, you can switch between them in the window with the arrows or arrow keys. On a phone you swipe."
+        }
+      },
+      {
+        "de": {
+          "title": "Tippen, während ich antworte",
+          "text": "Du kannst schon die nächste Nachricht schreiben, während ich noch antworte. Abgeschickt wird sie erst danach, und Enter bricht meine Antwort nicht mehr ab."
+        },
+        "en": {
+          "title": "Type while I answer",
+          "text": "You can already write your next message while I am still answering. It is sent only afterwards, and Enter no longer interrupts my answer."
+        }
+      },
+      {
+        "de": {
+          "title": "Weniger Rückfragen mit Anhang",
+          "text": "Hängst du ein Bild oder eine Datei an, frage ich bei Änderungen in Home Assistant weiter nach. Du kannst jetzt aber „In diesem Chat immer zulassen“ wählen, dann lasse ich das Fragen sein."
+        },
+        "en": {
+          "title": "Fewer questions with attachments",
+          "text": "If you attach an image or file, I still ask before changes in Home Assistant. Now you can choose “Always allow in this chat” and I stop asking."
+        }
+      },
+      {
+        "de": {
+          "title": "Ich sehe meine erzeugten Bilder",
+          "text": "Wenn ich ein Bild für dich erzeuge oder zeichne, sehe ich es selbst und kann es prüfen. Du musst es nicht mehr in den Chat kopieren, damit ich es ändern kann."
+        },
+        "en": {
+          "title": "I can see the images I create",
+          "text": "When I create or draw an image for you, I can see it myself and check it. You no longer have to copy it into the chat so that I can change it."
+        }
+      },
+      {
+        "de": {
+          "title": "Ich frage bei offenen Wünschen nach",
+          "text": "Wenn du zum Beispiel dein Büro umgestalten willst, frage ich zuerst nach Stil und Farben, bevor ich ein Bild erzeuge, das Geld kostet."
+        },
+        "en": {
+          "title": "I ask when a request is open",
+          "text": "If you want to redesign your office, for example, I first ask about style and colours before I create an image that costs money."
+        }
+      },
+      {
+        "de": {
+          "title": "Server-Ausfälle sind klarer",
+          "text": "In der Aktivität steht jetzt, ob ein Server getrennt wurde oder nur still war, mit der echten Zeit. Fallen mehrere gleichzeitig aus, weise ich darauf hin."
+        },
+        "en": {
+          "title": "Server outages are clearer",
+          "text": "The activity list now says whether a server was disconnected or just went quiet, with the real time. If several drop out at once, I point that out."
+        }
+      },
+      {
+        "de": {
+          "title": "Die Seite bleibt beim Antworten stehen",
+          "text": "Auch wenn eine Rückfrage oder eine Freigabe erscheint, rutscht die Oberfläche nicht mehr nach oben weg."
+        },
+        "en": {
+          "title": "The page stays put while I answer",
+          "text": "Even when a question or an approval appears, the page no longer slides upwards."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.69.3",
     "items": [
       {

@@ -381,6 +381,7 @@ class PatchChatBody(BaseModel):
     unread: bool | None = None
     project_id: str | None = Field(default=None, max_length=64)
     keep: bool | None = None  # True = Sprachgespräch als normalen Chat behalten (erscheint in der Chatliste)
+    take_context: Literal["move", "copy"] | None = None  # mit project_id: Notizen und Gedächtnis dieses Chats ins neue Projekt verschieben oder kopieren
 
 
 class ProjectBody(BaseModel):
@@ -2039,6 +2040,14 @@ def register_chat_routes(
             raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         return store.versions_state(profile.id, chat_id) or {"index": 1, "total": 1}
 
+    @app.get("/api/chats/{chat_id}/context")
+    def chat_context(chat_id: str, profile: Profile = Depends(current_profile)) -> dict:
+        """Notizen und Gedächtniseinträge, die die KI in diesem Chat im Projekt angelegt hat (die Oberfläche fragt damit beim Verschieben)."""
+        if store.get_chat(profile.id, chat_id) is None:
+            raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
+        found = store.chat_context(profile.id, chat_id)
+        return {"notes": [n["name"] for n in found["notes"]], "memories": [m["topic"] for m in found["memories"]]}
+
     @app.patch("/api/chats/{chat_id}", dependencies=[Depends(write_guard)])
     async def update_chat(
         chat_id: str, body: PatchChatBody, profile: Profile = Depends(current_profile)
@@ -2048,10 +2057,13 @@ def register_chat_routes(
             raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         if current.get("kind") == "incognito":  # weder anpinnen noch verschieben noch behalten: er wird beim Schließen gelöscht
             raise HTTPException(status_code=409, detail=tr("Ein Inkognito-Chat lässt sich nicht ändern."))
+        source_project = current.get("project_id")
         if "project_id" in body.model_fields_set and not store.move_chat(
             profile.id, chat_id, body.project_id
         ):
             raise HTTPException(status_code=404, detail=tr("Projekt nicht gefunden"))
+        if body.take_context and source_project and body.project_id and body.project_id != source_project:
+            store.take_chat_context(profile.id, chat_id, source_project, body.project_id, body.take_context)
         if body.title is not None:
             title = " ".join(body.title.split())
             if not title:
@@ -3342,7 +3354,8 @@ def register_chat_routes(
                 limit_to_exposed=settings.ha_limit_to_exposed,
                 confirm_writes=settings.ha_write_confirm == "ask",
                 # Dateien können eingeschleuste Anweisungen enthalten: dann nichts ohne ausdrückliches Zulassen
-                force_confirm=lambda: bool(files) or imported or any(a["kind"] in ("web", "gh-read", "file-read", "skill-ext", "mcp-read", "mcp-write", "srv-read", "srv-write") for a in run.actions.values()),
+                force_confirm=lambda: imported or any(a["kind"] in ("web", "gh-read", "file-read", "skill-ext", "mcp-read", "mcp-write", "srv-read", "srv-write") for a in run.actions.values()),
+                attached=bool(files),  # Dateianhang: fragt nach; „In diesem Chat immer zulassen“ gilt auch dafür (ab 0.69.4)
                 ask=ask,
                 record=run.push,
                 chat_allowed=lambda: key in chat_allow,

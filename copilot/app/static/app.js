@@ -1566,8 +1566,34 @@ async function moveChatTo(chat, target) {
     target = project.id;
   }
   if ((target || null) === chat.project_id) return;
+  let take = null;
+  if (chat.project_id && target) {  // Notizen und Gedächtnis, die die KI in diesem Chat angelegt hat: mitnehmen?
+    take = await askTakeContext(chat);
+    if (take === undefined) return;
+  }
   if (target) { ui.openProjects.add(target); ui.projectsOpen = true; saveUi(); }
-  await changeChat(chat, { project_id: target || null }, tr("Verschieben hat nicht geklappt."));
+  await changeChat(chat, { project_id: target || null, ...(take ? { take_context: take } : {}) }, tr("Verschieben hat nicht geklappt."));
+}
+
+// Gibt "move", "copy" oder null (nicht mitnehmen) zurück; undefined, wenn die Person das Verschieben abbricht. Ohne eigene Einträge des Chats wird nicht gefragt.
+async function askTakeContext(chat) {
+  let found = null;
+  try { found = await api(`api/chats/${encodeURIComponent(chat.id)}/context`); } catch { return null; }
+  const parts = [];
+  if (found?.notes?.length) parts.push(tr("Notizen: {0}", found.notes.length));
+  if (found?.memories?.length) parts.push(tr("Gedächtnis: {0}", found.memories.length));
+  if (!parts.length) return null;
+  const choice = await openSheet({
+    title: tr("Notizen und Gedächtnis mitnehmen?"),
+    sub: tr("Aus diesem Chat stammen: {0}", parts.join(" · ")),
+    items: [
+      { value: "move", icon: "folder", label: tr("Mitnehmen (ins neue Projekt verschieben)") },
+      { value: "copy", icon: "copy", label: tr("Kopieren (bleiben auch im alten Projekt)") },
+      { value: "none", icon: "chat", label: tr("Nicht mitnehmen") },
+    ],
+  });
+  if (choice === null) return undefined;
+  return choice === "none" ? null : choice;
 }
 
 // „Projekt erstellen“: Name, kurze Beschreibung und, wenn man möchte, gleich Dateien als Kontext (wie bei Claude). Gibt das neue Projekt zurück oder ``null``.
@@ -4854,32 +4880,83 @@ function openPasted(file) {
 // Jeder Anhang ist eine gleich große Karte (wie bei Claude): eingefügter Text zeigt seinen Anfang, ein Bild sich selbst, andere
 // Dateien Symbol und Namen. Unten links steht die Art („Eingefügt“, „Bild“, „PDF“ …), rechts bei eingefügtem Text der Stift.
 // Antippen öffnet Text oder Bild in einem Fenster; der Stift (nur vor dem Senden) bearbeitet den Text.
-function openImage(file) {
+function openImage(file, group = [file]) {
+  const images = group.filter((f) => f.kind === "image");
+  if (!images.includes(file)) images.push(file);
+  const many = images.length > 1;
+  let index = images.indexOf(file);
   let url = "";
-  if (file.blob) url = URL.createObjectURL(file.blob);
+  const subText = (f) => [f.size ? formatSize(f.size) : "", many ? `${index + 1}/${images.length}` : ""].filter(Boolean).join(" · ");
+  let show = () => {};
   openSheet({
     title: file.name,
-    sub: file.size ? formatSize(file.size) : "",
+    sub: subText(file),
     ok: tr("Schließen"),
     wide: true,
     panel: (body) => {
-      if (url || file.thumb) {
-        const img = node("img", "image-view");
-        img.alt = file.name;
-        img.src = url || file.thumb;
-        body.append(img);
-      } else {
-        body.append(node("p", "image-gone", tr("Das Bild liegt nicht mehr vor. Es wurde nur für die Antwort der KI verwendet.")));
+      const stage = node("div", "image-stage");
+      const draw = (f) => {
+        if (url) { URL.revokeObjectURL(url); url = ""; }
+        stage.querySelector(".image-view, .image-gone")?.remove();
+        if (f.blob) url = URL.createObjectURL(f.blob);
+        if (url || f.thumb) {
+          const img = node("img", "image-view");
+          img.alt = f.name;
+          img.src = url || f.thumb;
+          img.draggable = false;
+          stage.prepend(img);
+        } else {
+          stage.prepend(node("p", "image-gone", tr("Das Bild liegt nicht mehr vor. Es wurde nur für die Antwort der KI verwendet.")));
+        }
+      };
+      show = (i) => {
+        index = (i + images.length) % images.length;
+        const f = images[index];
+        $("sheet-title").textContent = f.name;
+        $("sheet-sub").textContent = subText(f);
+        draw(f);
+      };
+      draw(file);
+      body.append(stage);
+      if (many) {
+        const nav = (label, cls, step) => {
+          const b = node("button", `image-nav ${cls}`);
+          b.type = "button";
+          b.title = label;
+          b.setAttribute("aria-label", label);
+          b.append(icon("chevron"));
+          b.addEventListener("click", () => show(index + step));
+          return b;
+        };
+        stage.append(nav(tr("Vorheriges Bild"), "prev flip", -1), nav(tr("Nächstes Bild"), "next", 1));
+        // Wischen am Handy: nach links = nächstes, nach rechts = vorheriges Bild
+        let from = null;
+        stage.addEventListener("touchstart", (event) => { from = event.touches.length === 1 ? event.touches[0].clientX : null; }, { passive: true });
+        stage.addEventListener("touchend", (event) => {
+          if (from === null) return;
+          const dx = event.changedTouches[0].clientX - from;
+          from = null;
+          if (Math.abs(dx) > 50) show(index + (dx < 0 ? 1 : -1));
+        }, { passive: true });
       }
     },
   });
-  if (url) {
-    const release = new MutationObserver(() => { if ($("sheet").hidden) { URL.revokeObjectURL(url); release.disconnect(); } });
-    release.observe($("sheet"), { attributes: true, attributeFilter: ["hidden"] });
-  }
+  const onKey = (event) => {
+    if (!many || $("sheet").hidden || /^(INPUT|TEXTAREA)$/.test(event.target?.tagName || "")) return;
+    if (event.key === "ArrowLeft") { event.preventDefault(); show(index - 1); }
+    else if (event.key === "ArrowRight") { event.preventDefault(); show(index + 1); }
+  };
+  document.addEventListener("keydown", onKey);
+  const release = new MutationObserver(() => {
+    if (!$("sheet").hidden) return;
+    if (url) URL.revokeObjectURL(url);
+    document.removeEventListener("keydown", onKey);
+    release.disconnect();
+  });
+  release.observe($("sheet"), { attributes: true, attributeFilter: ["hidden"] });
 }
 
-function attachCard(file, { onEdit = null, onRemove = null } = {}) {
+function attachCard(file, { onEdit = null, onRemove = null, group = null } = {}) {
   const pasted = !!(file.pasted && file.text);
   const isImage = file.kind === "image";
   const card = node("div", `paste-card${isImage ? " is-image" : ""}${pasted ? "" : isImage ? "" : " is-file"}`);
@@ -4910,7 +4987,7 @@ function attachCard(file, { onEdit = null, onRemove = null } = {}) {
   if (onEdit && pasted) foot.append(button("paste-btn", "edit", tr("Eingefügten Text bearbeiten"), onEdit));
   card.append(foot);
   if (onRemove) card.append(button("paste-x", "close", tr("{0} entfernen", file.name), onRemove));
-  const open = pasted ? () => openPasted(file) : isImage ? () => openImage(file) : null;
+  const open = pasted ? () => openPasted(file) : isImage ? () => openImage(file, group || [file]) : null;
   if (open) {
     card.tabIndex = 0;
     card.setAttribute("role", "button");
@@ -4947,8 +5024,8 @@ function editPasted(file, after) {
   });
 }
 
-function fileChip(file, removable) {
-  return attachCard(file, removable ? { onEdit: () => editPasted(file, renderTray), onRemove: () => removeFile(file) } : {});
+function fileChip(file, removable, group = null) {
+  return attachCard(file, { group, ...(removable ? { onEdit: () => editPasted(file, renderTray), onRemove: () => removeFile(file) } : {}) });
 }
 
 // Aktionen der KI (Home Assistant, Server, Web, Dateien …): eine Zeile mit Zusammenfassung und Pfeil, aufgeklappt die ganze Liste (wie bei Claude).
@@ -6332,7 +6409,7 @@ function userMessage(text, files = [], meta = {}) {
   group.dataset.at = meta.at || new Date().toISOString();
   if (files.length) {
     const row = node("div", "msg-files");
-    for (const f of files) row.append(fileChip(f, false));
+    for (const f of files) row.append(fileChip(f, false, files));
     group.append(row);
   }
   const bubble = node("div", "msg user");
@@ -6637,6 +6714,14 @@ function initSideSwipe() {
 }
 
 function initFollow() {
+  // Zweite Sicherung neben dem CSS (`overflow: clip`): Die Seite selbst gehört nie verschoben. Passiert es doch (Fokus, scrollIntoView), geht sie sofort zurück.
+  // Nur mit Maus und Tastatur: Am Handy schiebt iOS die Seite bewusst für die Bildschirmtastatur, das bleibt unangetastet.
+  if (window.matchMedia("(pointer: fine)").matches) {
+    window.addEventListener("scroll", () => {
+      const page = document.scrollingElement;
+      if (page && (page.scrollTop || page.scrollLeft)) page.scrollTo(0, 0);
+    }, { passive: true });
+  }
   const box = $("messages");
   const leave = () => { follow.on = false; };
   box.addEventListener("wheel", (event) => { if (event.deltaY < 0) leave(); }, { passive: true });
@@ -6931,7 +7016,7 @@ function removeFile(file) {
 
 function renderTray() {
   const tray = $("attach-tray");
-  tray.replaceChildren(...state.files.map((f) => fileChip(f, true)));
+  tray.replaceChildren(...state.files.map((f) => fileChip(f, true, state.files)));
   tray.hidden = state.files.length === 0;
   $("input").placeholder = composerPlaceholder();
 }
@@ -6992,7 +7077,7 @@ function setStreaming(active) {
   button.replaceChildren(icon(active ? "stop" : "arrowUp", active));
   button.classList.toggle("stop", active);
   button.setAttribute("aria-label", active ? tr("Antwort stoppen") : tr("Senden"));
-  $("input").readOnly = active;
+  // Das Eingabefeld bleibt frei: Man kann schon die nächste Nachricht vorbereiten, gesendet wird nach der Antwort.
 }
 
 function autosize() {
@@ -7612,7 +7697,6 @@ function questionCard(chatId, ev) {
 function setAsking(card) {
   state.asking = card || null;
   const input = $("input");
-  input.readOnly = !!state.streaming && !card;
   input.placeholder = card ? tr("Oder direkt antworten …") : composerPlaceholder();
   if (card && !window.matchMedia("(pointer: coarse)").matches && !input.value.trim()) card.focus({ preventScroll: true });
 }
@@ -10657,6 +10741,10 @@ async function init() {
       event.preventDefault(); // Liste fortführen (Umschalt+Enter; am Handy Enter)
     } else if (event.key === "Enter" && !event.shiftKey && !touch) {
       event.preventDefault();
+      if (state.streaming && !state.asking) {  // Enter stoppt die Antwort nicht (das tut nur der Stopp-Knopf); der Text bleibt als Entwurf stehen
+        if ($("input").value.trim()) toast(tr("Die Antwort läuft noch. Dein Text bleibt stehen, senden kannst du danach."));
+        return;
+      }
       submitComposer().catch(() => {});
     } else if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && listTab($("input"), event.shiftKey)) {
       event.preventDefault();

@@ -10,11 +10,16 @@ import httpx
 import pytest
 
 from app.config import ConfigError, parse_settings
-from app.ha_tools import ToolError
+from app.ha_tools import ToolError, ToolResult
 from app.images import ImageError, ImageService, ImageToolbox, check_svg, series_base, slug, sniff
 from app.main import build_ingress_app
 from conftest import ADM01, RAW, parse_with_fixed
 from test_background_run import asgi, jget, new_chat, sse, until
+
+
+def txt(result):
+    """Text eines Werkzeugergebnisses (mit Bild als ToolResult, sonst Text)."""
+    return result.text if isinstance(result, ToolResult) else result
 
 
 def png(width=4, height=3, tint=0) -> bytes:
@@ -128,13 +133,13 @@ def test_openai_generation_and_edit_requests(store, chat):
         assert request.url.path == "/v1/images/generations" and request.headers["authorization"] == "Bearer sk-test-openai"
         body = json.loads(request.content)
         assert body["model"] == "gpt-image-2.5-sunburst" and body["size"] == "1536x1024" and body["quality"] == "high" and body["n"] == 1
-        assert "hund-am-strand.png" in first and "Version" not in first
+        assert "hund-am-strand.png" in txt(first) and "Version" not in txt(first)
         # Änderung am selben Bild: Bearbeiten-Schnittstelle mit dem Bild als Anhang
         second = await box.image_generate({"prompt": "Mach den Himmel rosa", "title": "Hund am Strand", "reference": "hund-am-strand.png"})
         edit = fake.requests[1]
         assert edit.url.path == "/v1/images/edits" and edit.headers["content-type"].startswith("multipart/form-data")
         assert b'name="image[]"' in edit.content and b"Mach den Himmel rosa" in edit.content and b"\x89PNG" in edit.content
-        assert "hund-am-strand-v2.png" in second and "Fassung 2" in second
+        assert "hund-am-strand-v2.png" in txt(second) and "Fassung 2" in txt(second)
         names = [f["name"] for f in store.outfile_list("adm01", chat)]
         assert names == ["hund-am-strand-v2.png", "hund-am-strand.png"]  # die alte Fassung bleibt
 
@@ -239,7 +244,7 @@ def test_reference_must_be_a_usable_image(store, chat):
     assert fake.requests == []
     # ein angehängtes Foto ist als Vorlage erlaubt; das Ergebnis beginnt eine neue Reihe (kein „Version 2“ des Fotos)
     out = run(box.image_generate({"prompt": "Mache es zum Aquarell", "title": "Aquarell", "reference": "foto.png"}))
-    assert "aquarell.png" in out and "Fassung 1" in out
+    assert "aquarell.png" in txt(out) and "Fassung 1" in txt(out)
 
 
 def test_each_run_has_a_cap(store, chat):
@@ -275,7 +280,7 @@ def test_below_limit_no_question_then_ask_every_image_over_it(store, chat):
         assert "Monatslimit von 2" in asked[0][1] and "Ein Auto" in asked[0][1] and "Google" in asked[0][1] and asked[0][2] is False
         assert len(fake.requests) == 2 and store.image_usage("adm01", "2026-11") == 2
         out = await box.image_generate({"prompt": "Ein Auto", "title": "Drei"})  # zugelassen
-        assert "drei.png" in out and "3 von 2" in out and len(asked) == 2
+        assert "drei.png" in txt(out) and "3 von 2" in txt(out) and len(asked) == 2
 
     run(scenario())
     assert store.image_usage("adm01", "2026-11") == 3
@@ -357,13 +362,13 @@ def test_no_question_possible_means_no_paid_image(store, chat):
 def test_svg_is_free_versioned_and_editable(store, chat):
     events = []
     box = toolbox(store, chat, FakeProviders().service(), events=events, limit=1, ask=None)  # ohne Schlüssel, ohne Rückfrage
-    assert [s.name for s in box.specs()] == ["image_svg"]
+    assert [s.name for s in box.specs()] == ["image_svg", "image_view"]
 
     async def scenario():
         out = await box.image_svg({"svg": GOOD_SVG, "title": "Grundriss Küche"})
-        assert "grundriss-kueche.svg" in out and "file_read" in out
+        assert "grundriss-kueche.svg" in txt(out) and "file_read" in txt(out)
         out2 = await box.image_svg({"svg": GOOD_SVG.replace("Bad", "Flur"), "title": "egal", "reference": "grundriss-kueche.svg"})
-        assert "grundriss-kueche-v2.svg" in out2
+        assert "grundriss-kueche-v2.svg" in txt(out2)
         with pytest.raises(ImageError, match="gibt es in diesem Chat nicht"):
             await box.image_svg({"svg": GOOD_SVG, "title": "x", "reference": "nope.svg"})
         with pytest.raises(ImageError, match="nicht erlaubt"):
@@ -380,9 +385,61 @@ def test_svg_is_free_versioned_and_editable(store, chat):
 def test_specs_follow_configuration(store, chat):
     names = lambda service: [s.name for s in toolbox(store, chat, service).specs()]
     fake = FakeProviders()
-    assert names(fake.service()) == ["image_svg"]
-    assert names(fake.service(openai_api_key="x")) == ["image_generate", "image_svg"]
+    assert names(fake.service()) == ["image_svg", "image_view"]
+    assert names(fake.service(openai_api_key="x")) == ["image_generate", "image_svg", "image_view"]
     assert "Diesen Monat" in toolbox(store, chat, fake.service(**KEYS)).usage_note() and toolbox(store, chat, fake.service()).usage_note() == ""
+
+
+# ------------------------------------------------- die KI sieht die Bilder (ab 0.69.4)
+
+def test_generated_image_is_shown_to_the_model(store, chat):
+    """Vorher bekam die KI nur Text („Du siehst das Bild nicht“); jetzt steht das Bild im Werkzeugergebnis."""
+    box = toolbox(store, chat, FakeProviders().service(**KEYS))
+
+    async def scenario():
+        result = await box.image_generate({"prompt": "Ein Hund am Strand", "title": "Hund am Strand"})
+        assert isinstance(result, ToolResult) and len(result.images) == 1
+        data, mime = result.images[0]
+        assert mime == "image/jpeg" and data[:2] == b"\xff\xd8"
+        assert "Du siehst es unten" in result.text and "Du siehst das Bild nicht" not in result.text
+
+    run(scenario())
+
+
+def test_image_view_shows_earlier_and_attached_images(store, chat):
+    box = toolbox(store, chat, FakeProviders().service(**KEYS))
+    store.outfile_add("adm01", chat, "foto.png", "image/png", png(8, 6), 14, origin="upload")
+
+    async def scenario():
+        await box.image_generate({"prompt": "Ein Hund", "title": "Hund"})
+        for name in ("hund.png", "FOTO.PNG"):  # erzeugt und angehängt, Groß-/Kleinschreibung egal
+            result = await box.image_view({"name": name})
+            assert isinstance(result, ToolResult) and len(result.images) == 1 and result.images[0][1] == "image/jpeg"
+        with pytest.raises(ImageError, match="gibt es in diesem Chat nicht.*hund.png"):
+            await box.image_view({"name": "katze.png"})
+
+    run(scenario())
+
+
+def test_image_view_is_logged_as_reading(store, chat):
+    events = []
+    box = toolbox(store, chat, FakeProviders().service(**KEYS), events=events)
+    run(box.image_generate({"prompt": "Ein Hund", "title": "Hund"}))
+    events.clear()
+    run(box.image_view({"name": "hund.png"}))
+    assert [(e["status"], e["kind"]) for e in events] == [("running", "file-read"), ("ok", "file-read")]
+
+
+def test_generation_survives_a_failing_preview(store, chat, monkeypatch):
+    """Lässt sich das Bild nicht für die KI verkleinern, ist es trotzdem gespeichert; die KI bekommt dann Text wie früher."""
+    async def broken(name, data, pages=None):
+        raise RuntimeError("kaputt")
+
+    monkeypatch.setattr("app.images.preview.preview", broken)
+    box = toolbox(store, chat, FakeProviders().service(**KEYS))
+    out = run(box.image_generate({"prompt": "Ein Hund", "title": "Hund"}))
+    assert isinstance(out, str) and "hund.png" in out and "diesmal nicht" in out
+    assert store.outfile_bytes("adm01", chat, "hund.png")
 
 
 # -------------------------------------------------------------- Konfiguration

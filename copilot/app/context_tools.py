@@ -350,7 +350,7 @@ class ContextToolbox:
             total = sum(len(t) for _, t in texts) - len(current or "") + len(text)
             if total > kn.MAX_PROJECT_CHARS:
                 raise ToolError("Die Speichergrenze des Projekts ist erreicht. Der Nutzer muss zuerst Dateien löschen.")
-            if self.store.add_knowledge(self.profile_id, self.project_id or "", real, text) is None:
+            if self.store.add_knowledge(self.profile_id, self.project_id or "", real, text, chat_id=self.chat_id or "") is None:
                 raise ToolError("Das Projekt gibt es nicht mehr.")
             self.files = self.store.list_knowledge(self.profile_id, self.project_id or "") or []
             verb = "Ergänzt" if current is not None and mode == "append" else ("Ersetzt" if current is not None else "Angelegt")
@@ -634,7 +634,7 @@ class ContextToolbox:
 
         def action() -> str:
             if scope == "project":
-                self.store.project_memory_save(self.profile_id, self.project_id or "", topic, content, self.profile_id, origin)
+                self.store.project_memory_save(self.profile_id, self.project_id or "", topic, content, self.profile_id, origin, chat_id=self.chat_id or "")
             else:
                 self.store.memory_save(scope, self.profile_id, topic, content, self.profile_id, origin)
             self._undo = {"scope": scope, "topic": topic, "prev": previous, "now": content, "project": self.project_id if scope == "project" else ""}

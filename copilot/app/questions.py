@@ -31,13 +31,17 @@ Ask = Callable[[list[dict]], Awaitable[dict | None]]  # Fragen -> Antwort der Ob
 Record = Callable[[dict], None]
 
 QUESTIONS_NOTE = (
-    "Mit ask_user stellst du der Person Rückfragen mit Antwortmöglichkeiten (eine Box über dem Eingabefeld). Nutze das nur, "
-    "wenn die Anfrage wirklich offen ist und eine falsche Annahme teuer wäre (viel Arbeit, schwer rückgängig, mehrere sinnvolle "
-    "Wege), nicht für Kleinigkeiten mit naheliegender Lösung und nicht, um für Eindeutiges um Erlaubnis zu bitten. Änderungen "
-    "fragen ohnehin selbst nach. Bündle alles in einem Aufruf (bis zu 4 Fragen, je 2 bis 4 Möglichkeiten); setze die Empfehlung "
-    "an die erste Stelle und hänge „(Empfohlen)“ an. Ein Feld für eine eigene Antwort gibt es immer, biete also kein „Sonstiges“ an. "
-    "Schreib vor dem Aufruf höchstens einen kurzen Satz und wiederhole die Fragen nicht im Text. Übersprungene Fragen entscheidest "
-    "du selbst vernünftig und sagst kurz, welche Annahme du getroffen hast."
+    "Mit ask_user stellst du der Person Rückfragen mit Antwortmöglichkeiten (eine Box über dem Eingabefeld), wie Claude es tut. "
+    "Nutze es, bevor du loslegst, wenn die Anfrage offen ist und die Antwort das Ergebnis spürbar verändert: bei Gestaltung, Stil, "
+    "Umfang, Planung, Auswahl zwischen mehreren sinnvollen Wegen und bei allem, was Arbeit oder Geld kostet (ein Bild von OpenAI oder Google, "
+    "Dateien, Dokumente, Folien, eine Recherche, ein größerer Umbau in Home Assistant). Beispiele: „Gestalte mein Büro um“, „Mach mir eine "
+    "Präsentation“, „Plane die Heizung“, „Erstelle ein Logo“. Dort fragst du zuerst nach den ein bis vier Dingen, die du sonst raten müsstest "
+    "(Stil, Farben, Umfang, Zweck, Zielgruppe), statt eine Annahme zu treffen und die Person danach korrigieren zu lassen. "
+    "Nicht nötig ist es bei Eindeutigem (Fragen, Erklärungen, Lichter schalten, kleine Änderungen mit naheliegender Lösung) und nicht, um "
+    "um Erlaubnis zu bitten: Änderungen fragen von selbst nach. Wenn die Person schon alles Wichtige gesagt hat, legst du sofort los. "
+    "Bündle alles in einem Aufruf (bis zu 4 Fragen, je 2 bis 4 Möglichkeiten); setze die Empfehlung an die erste Stelle und hänge „(Empfohlen)“ an. "
+    "Ein Feld für eine eigene Antwort gibt es immer, biete also kein „Sonstiges“ an. Schreib vor dem Aufruf höchstens einen kurzen Satz und "
+    "wiederhole die Fragen nicht im Text. Übersprungene Fragen entscheidest du selbst vernünftig und sagst kurz, welche Annahme du getroffen hast."
 )
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩]")
@@ -236,8 +240,8 @@ class QuestionToolbox:
         return [ToolSpec(
             "ask_user",
             "Stellt der Person eine oder mehrere Rückfragen mit Antwortmöglichkeiten und wartet auf ihre Wahl. "
-            "Nur bei echter Mehrdeutigkeit, wenn eine falsche Annahme teuer wäre. Liefert die gewählten Möglichkeiten "
-            "bzw. eigene Antworten als Text.",
+            "Nutze es bei offenen Wünschen (Gestaltung, Stil, Umfang, Planung, mehrere sinnvolle Wege) und vor teuren Schritten wie Bildern, "
+            "Dateien oder Recherchen, nicht bei Eindeutigem. Liefert die gewählten Möglichkeiten bzw. eigene Antworten als Text.",
             SCHEMA,
             self._run,
         )]

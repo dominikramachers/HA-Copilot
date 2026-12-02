@@ -158,3 +158,14 @@ def test_bad_questions_go_back_to_the_ai_without_a_box(store):
 
     asyncio.run(scenario())
 
+
+
+def test_note_asks_the_model_to_use_questions_for_open_requests():
+    """Bis 0.69.3 stand dort „nur bei echter Mehrdeutigkeit, wenn eine falsche Annahme teuer wäre“, und die KI fragte praktisch nie."""
+    from app.images import IMAGES_NOTE
+    from app.questions import QUESTIONS_NOTE
+
+    assert "Gestaltung" in QUESTIONS_NOTE and "bevor du loslegst" in QUESTIONS_NOTE and "Gestalte mein Büro um" in QUESTIONS_NOTE
+    assert "wirklich offen" not in QUESTIONS_NOTE and "falsche Annahme teuer" not in QUESTIONS_NOTE
+    assert "ask_user" in IMAGES_NOTE and "ohne nachzufragen" not in IMAGES_NOTE
+    assert "Du siehst die erzeugten Bilder nicht" not in IMAGES_NOTE and "image_view" in IMAGES_NOTE

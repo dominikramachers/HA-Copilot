@@ -608,6 +608,7 @@ class ServerHub:
         self._conns: dict[str, AgentConn] = {}
         self._loop: asyncio.AbstractEventLoop | None = None  # Ereignisschleife des Hubs (gesetzt in serve)
         self._online: dict[str, bool] = {}  # zuletzt gemeldeter Zustand je bestätigtem Server (für „ging offline“)
+        self._gone: dict[str, dict[str, Any]] = {}  # wie die letzte Verbindung je Server endete (Zeit, letzte Meldung, Grund), für das Protokoll
         self._enroll_limit = RateLimiter(10, 600)  # Anmeldeversuche je Adresse in zehn Minuten
         self._download_limit = RateLimiter(30, 600)
         self._offers: dict[str, tuple[tuple[int, int, int, int], dict[str, Any]]] = {}
@@ -1034,13 +1035,16 @@ class ServerHub:
         self._conns[server_id] = conn
         if previous is not None:
             await self._close(previous.ws, 1000, "replaced")
+        reason = "closed"  # closed: Verbindung vom Server oder vom Netz beendet; silent: lange nichts gehört; refused: der Hub hat sie wegen ungültiger Nachrichten beendet
         try:
             while True:
                 try:
                     data = await self._receive(ws, OFFLINE_AFTER + 30)
                 except TimeoutError:
+                    reason = "silent"
                     break  # ein Agent, der sich so lange nicht meldet, ist weg
                 if not conn.rate.allow("m"):
+                    reason = "refused"
                     break
                 kind = data.get("t")
                 if kind == "heartbeat":
@@ -1048,6 +1052,7 @@ class ServerHub:
                     if info is None:
                         conn.violations += 1
                         if conn.violations >= 5:
+                            reason = "refused"
                             break
                         continue
                     conn.seen = self._clock()
@@ -1064,10 +1069,13 @@ class ServerHub:
                 else:
                     conn.violations += 1
                     if conn.violations >= 5:
+                        reason = "refused"
                         break
         finally:
             if self._conns.get(server_id) is conn:
                 del self._conns[server_id]
+                code, why = getattr(ws, "close_code", None), str(getattr(ws, "close_reason", "") or "")
+                self._gone[server_id] = {"seen": conn.seen, "reason": reason, "detail": f"{code} {why}".strip() if code else ""}
             for future in conn.pending.values():
                 if not future.done():
                     future.set_exception(ServerError(tr("Die Verbindung zum Server wurde beendet.")))
@@ -1201,6 +1209,7 @@ class ServerHub:
         )
         self.port = self._server.sockets[0].getsockname()[1]
         log.info("Server-Hub aktiv auf Port %d (%s)", self.port, self.pki.ca_fingerprint)
+        self.repo.audit_add("event", tr("Hub gestartet"), result="ok")
         try:
             await asyncio.gather(self._server.serve_forever(), self.watch())
         finally:
@@ -1225,6 +1234,7 @@ class ServerHub:
                 log.warning("Server-Hub: Prüfung fehlgeschlagen", exc_info=True)
 
     async def check_online(self) -> None:
+        went_offline: list[str] = []
         for row in self.repo.server_list():
             if row["state"] != "active":
                 self._online.pop(row["id"], None)
@@ -1236,11 +1246,29 @@ class ServerHub:
             if before is None:  # erste Beobachtung (z. B. nach einem Neustart des Add-ons): nichts melden
                 continue
             if before and not online:
-                self.repo.audit_add("event", tr("Server offline (keine Meldung seit {n} Sekunden)", n=OFFLINE_AFTER), server_id=row["id"], server_name=row["name"], result="offline")
+                summary, detail, quiet = self.offline_text(row["id"])
+                went_offline.append(row["name"])
+                self.repo.audit_add("event", summary, server_id=row["id"], server_name=row["name"], result="offline", detail=detail)
                 if self.notify is not None:
-                    await self.notify(tr("Server {name} ist offline", name=row["name"]), tr("Der Server {name} hat sich seit mehr als {n} Sekunden nicht gemeldet.", name=row["name"], n=OFFLINE_AFTER))
+                    await self.notify(tr("Server {name} ist offline", name=row["name"]), tr("Der Server {name} hat sich seit {n} Sekunden nicht gemeldet.", name=row["name"], n=quiet))
             elif online and not before:
                 self.repo.audit_add("event", tr("Server wieder online"), server_id=row["id"], server_name=row["name"], result="ok")
+        if len(went_offline) >= 2:
+            # Mehrere Server im selben Takt: Das liegt fast nie an den Servern selbst, sondern am Hub oder am Netz dazwischen.
+            self.repo.audit_add("event", tr("{n} Server gleichzeitig offline: Das deutet auf den Hub oder das Netzwerk dazwischen hin, nicht auf die Server.", n=len(went_offline)), result="offline", detail=", ".join(went_offline)[:900])
+
+    def offline_text(self, server_id: str) -> tuple[str, str, int]:
+        """(Text fürs Protokoll, Einzelheit, Sekunden seit der letzten Meldung). Sagt, ob der Server still wurde oder die Verbindung endete,
+        statt immer „90 Sekunden“ zu behaupten: Eine getrennte Verbindung gilt sofort als offline, auch wenn der Server eben noch gemeldet hat."""
+        conn = self._conns.get(server_id)
+        gone = self._gone.get(server_id)
+        seen = conn.seen if conn is not None else (gone["seen"] if gone else None)
+        quiet = max(0, int(self._clock() - seen)) if seen is not None else OFFLINE_AFTER
+        if conn is not None or gone is None or gone["reason"] == "silent":
+            return tr("Server offline (keine Meldung seit {n} Sekunden)", n=quiet), "", quiet
+        if gone["reason"] == "refused":
+            return tr("Server getrennt (Verbindung wegen ungültiger Nachrichten beendet, letzte Meldung vor {n} Sekunden)", n=quiet), gone["detail"], quiet
+        return tr("Server getrennt (Verbindung beendet, letzte Meldung vor {n} Sekunden)", n=quiet), gone["detail"], quiet
 
 
 def _json(text: Any) -> dict[str, Any]:

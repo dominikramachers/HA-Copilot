@@ -414,6 +414,68 @@ def test_offline_event_is_reported_once_and_back_online_is_logged(tmp_path):
     asyncio.run(scenario())
 
 
+def test_offline_text_names_the_real_reason_and_flags_a_mass_outage(tmp_path):
+    """Früher stand immer „keine Meldung seit 90 Sekunden“, auch wenn die Verbindung nur getrennt wurde. Jetzt stehen Grund und echte Dauer da."""
+    async def scenario():
+        hub = make_hub(tmp_path)
+        clock = [1000.0]
+        hub._clock = lambda: clock[0]
+
+        class Dummy:
+            ws = None
+        for number, cert in ((1, "ab"), (2, "cd"), (3, "ef")):
+            hub.repo.server_create(f"srv-{number}", f"home-{number}", cert * 32, "k")
+            hub.repo.server_state(f"srv-{number}", "active")
+            conn = serverlib.AgentConn(Dummy(), f"srv-{number}", "10.0.0.1")
+            conn.seen = clock[0]
+            hub._conns[f"srv-{number}"] = conn
+        await hub.check_online()  # erste Beobachtung
+        clock[0] += 120
+        for number in (1, 2):  # Verbindung vom Netz getrennt (Hub merkt es sofort), letzte Meldung vor 20 Sekunden
+            del hub._conns[f"srv-{number}"]
+            hub._gone[f"srv-{number}"] = {"seen": clock[0] - 20, "reason": "closed", "detail": "1011 keepalive ping timeout"}
+        await hub.check_online()  # srv-3 bleibt verbunden, ist aber seit 120 Sekunden still
+        items = hub.repo.audit_list()
+        by_server = {a["server_name"]: a for a in items if a["server_name"]}
+        assert by_server["home-1"]["summary"] == "Server getrennt (Verbindung beendet, letzte Meldung vor 20 Sekunden)"
+        assert by_server["home-1"]["detail"] == "1011 keepalive ping timeout"
+        assert by_server["home-3"]["summary"] == "Server offline (keine Meldung seit 120 Sekunden)"
+        assert not any("90 Sekunden" in a["summary"] for a in items)
+        mass = [a for a in items if "gleichzeitig offline" in a["summary"]]
+        assert len(mass) == 1 and mass[0]["summary"].startswith("3 Server") and "home-1" in mass[0]["detail"]
+    asyncio.run(scenario())
+
+
+def test_a_closed_connection_is_logged_as_disconnected_not_as_silent(tmp_path):
+    """Ein echter Agent trennt die Verbindung: Der Hub merkt sich den Grund, das Protokoll sagt „getrennt“ und nennt nicht die 90 Sekunden."""
+    async def scenario():
+        hub = make_hub(tmp_path)
+        task = await start(hub)
+        try:
+            _, key, _ = hub.repo.key_create("Admin", "Test", 24, 5)
+            reply, private = await enroll(hub, key)
+            server_id = reply["server_id"]
+            hub.confirm(server_id, "Admin")
+            context = client_context(tmp_path, private, reply["cert"])
+            async with connect(f"wss://127.0.0.1:{hub.port}/agent", ssl=context) as ws:
+                await ws.send(json.dumps(HEARTBEAT))
+                await ws.recv()
+                await hub.check_online()  # erste Beobachtung: online
+            for _ in range(50):  # der Hub bemerkt das Ende der Verbindung
+                if server_id in hub._gone:
+                    break
+                await asyncio.sleep(0.02)
+            assert hub._gone[server_id]["reason"] == "closed"
+            await hub.check_online()
+            entry = next(a for a in hub.repo.audit_list() if a["server_id"] == server_id and a["result"] == "offline")
+            assert entry["summary"].startswith("Server getrennt (Verbindung beendet, letzte Meldung vor ")
+            assert "90 Sekunden" not in entry["summary"]
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    asyncio.run(scenario())
+
+
 def test_status_shows_degraded_with_reasons(tmp_path):
     hub = make_hub(tmp_path)
     hub.repo.server_create("srv-1", "db01", "cd" * 32, "k")

@@ -27,8 +27,9 @@ from typing import Any
 import httpx
 from defusedxml import DefusedXmlException, ElementTree as SafeET
 
+from . import preview
 from .db import Store
-from .ha_tools import Ask, ToolError, ToolSpec
+from .ha_tools import Ask, ToolError, ToolResult, ToolSpec
 from .i18n import tr
 
 log = logging.getLogger("copilot.images")
@@ -333,15 +334,17 @@ IMAGE_SVG_TEXT = (
 )
 
 IMAGES_NOTE = (
-    "Bilder: Wünscht die Person ein Bild (Zeichnung, Foto, Logo, Illustration, Diagramm, Plakat, Grundriss …), erzeugst du es selbst mit den Werkzeugen, ohne nachzufragen, ob du darfst. "
+    "Bilder: Wünscht die Person ein Bild (Zeichnung, Foto, Logo, Illustration, Diagramm, Plakat, Grundriss …), erzeugst du es selbst mit den Werkzeugen, ohne um Erlaubnis zu fragen. Ist der Wunsch offen (z. B. „gestalte mein Büro um“, „mach ein Logo“), klärst du vorher mit ask_user Stil, Farben und Umfang, denn jedes Bild von OpenAI oder Google kostet Geld. "
     "Wähle nach Aufwand: Diagramme, Ablaufpläne, Grundrisse, Logos, Symbole und einfache Grafiken zeichnest du kostenlos als SVG mit image_svg. "
     "Fotorealistisches, Kunstvolles, Komplexes oder Bilder mit viel Schrift erzeugst du mit image_generate. "
     "Sind beide Anbieter eingerichtet: Google für Entwürfe und Änderungen (günstiger), OpenAI für Bilder mit Schrift oder höchster Qualität. "
     "Sage der Person in einem Satz, welchen Weg du gewählt hast und warum. Erzeuge nur ein Bild je Wunsch, außer die Person bittet um Varianten; jedes Bild von OpenAI oder Google kostet Geld. "
     "Schreibe den Bildwunsch (prompt) in der Sprache der Person oder auf Englisch, konkret mit Motiv, Stil, Stimmung, Bildaufteilung. Texte im Bild exakt in Anführungszeichen. "
-    "Änderungswünsche („kleiner“, „anderer Hintergrund“, „gefällt mir nicht“) setzt du im selben Chat am vorhandenen Bild um: reference auf das letzte Bild setzen und nur die Änderung beschreiben. "
+    "Änderungswünsche („kleiner“, „anderer Hintergrund“, „gefällt mir nicht“) setzt du im selben Chat am vorhandenen Bild um: sieh es dir vorher mit image_view an, setze reference auf das letzte Bild und beschreibe nur die Änderung. "
     "Es entsteht eine neue Fassung („Version 2“), die alte bleibt erhalten. Ein Foto, das die Person anhängt, kannst du als reference verwenden. "
-    "Du siehst die erzeugten Bilder nicht selbst; beschreibe sie nicht im Einzelnen, sondern sage, was du beauftragt hast. Füge keinen SVG-Quelltext in die Antwort ein, außer die Person möchte ihn. "
+    "Jedes erzeugte Bild siehst du gleich im Werkzeugergebnis (verkleinert); mit image_view siehst du später jedes Bild dieses Chats noch einmal, auch Fotos, die die Person angehängt hat. "
+    "Prüfe das Ergebnis ehrlich gegen den Wunsch (Motiv, Anzahl, Stil, Text im Bild). Weicht etwas klar ab, sage es offen oder erzeuge es einmal neu; sonst beschreibe in einem Satz, was zu sehen ist. "
+    "Füge keinen SVG-Quelltext in die Antwort ein, außer die Person möchte ihn. "
     "Ein Bild bekommt eine Karte mit Vorschau automatisch; erwähne keinen Link und keinen Pfad."
 )
 
@@ -393,11 +396,44 @@ class ImageToolbox:
             return f" Diesen Monat wurden von allen Personen zusammen {used} von {self.limit_month} Bildern von OpenAI/Google erzeugt."
         return f" Diesen Monat wurden von allen Personen zusammen {used} Bilder von OpenAI/Google erzeugt (kein Limit)."
 
-    def _event(self, tid: int, label: str, status: str, note: str = "", file: dict | None = None) -> None:
-        event: dict[str, Any] = {"type": "tool", "id": tid, "label": label, "status": status, "kind": "image", "note": note}
+    def _event(self, tid: int, label: str, status: str, note: str = "", file: dict | None = None, kind: str = "image") -> None:
+        event: dict[str, Any] = {"type": "tool", "id": tid, "label": label, "status": status, "kind": kind, "note": note}
         if file:
             event["file"] = file
         self._record(event)
+
+    async def _look(self, name: str, data: bytes) -> list[tuple[bytes, str]]:
+        """Verkleinerte Ansicht eines Bildes für die KI, damit sie sieht, was entstanden ist. Scheitert still: gespeichert ist das Bild dann trotzdem."""
+        try:
+            images, _ = await preview.preview(name, data)
+        except Exception:  # PreviewError, fehlende Bibliothek, beschädigtes Bild: die Antwort darf daran nie scheitern
+            log.info("Ansicht für die KI nicht möglich: %s", name, exc_info=True)
+            return []
+        return images[:1]
+
+    async def image_view(self, args: dict) -> ToolResult:
+        """Ein Bild dieses Chats ansehen (erzeugt, gezeichnet oder angehängt), etwa vor einer Änderung."""
+        tid = self._next_id()
+        wanted = str(args.get("name") or "").strip()
+        label = tr("Bild ansehen: {name}", name=wanted[:60]) if wanted else tr("Bild ansehen")
+        self._event(tid, label, "running", kind="file-read")
+        try:
+            known = self._images_of_chat()
+            meta = next((m for m in known if m["name"] == wanted), None) or next((m for m in known if m["name"].lower() == wanted.lower()), None)
+            if meta is None:
+                have = ", ".join(m["name"] for m in known[:12]) or "keine"
+                raise ImageError(f"Das Bild „{wanted}“ gibt es in diesem Chat nicht. Vorhandene Bilder: {have}.")
+            data = self.store.outfile_bytes(self.profile_id, self.chat_id, meta["name"])
+            if not data:
+                raise ImageError("Das Bild ist nicht mehr vorhanden (erzeugte Dateien verfallen nach einigen Tagen). Die Person kann es neu anhängen.")
+            images = await self._look(meta["name"], data)
+            if not images:
+                raise ImageError(f"„{meta['name']}“ lässt sich nicht als Bild darstellen.")
+        except ToolError as exc:
+            self._event(tid, label, "error", str(exc)[:200], kind="file-read")
+            raise
+        self._event(tid, label, "ok", kind="file-read")
+        return ToolResult(f"Ansicht von {meta['name']} (verkleinert). Schau genau hin, bevor du etwas daran änderst oder beschreibst.", images)
 
     def _check_room(self) -> None:
         if self.made >= MAX_PER_RUN:
@@ -458,7 +494,7 @@ class ImageToolbox:
         if answer == "deny":
             raise ImageError("Die Person hat das Bild abgelehnt. Frage nicht erneut nach, sondern biete höchstens eine Alternative an (z. B. SVG).")
 
-    async def image_generate(self, args: dict) -> str:
+    async def image_generate(self, args: dict) -> str | ToolResult:
         tid = self._next_id()
         title = re.sub(r"\s+", " ", str(args.get("title") or "")).strip()[:60]
         label = tr("Bild erzeugen: {name}", name=title) if title else tr("Bild erzeugen")
@@ -511,13 +547,21 @@ class ImageToolbox:
             raise
         self._event(tid, tr("Bild erzeugt: {name}", name=file["name"]), "ok", file=file)
         who = "OpenAI" if provider == "openai" else "Google"
-        return (
+        seen = await self._look(file["name"], data)
+        head = (
             f"Bild {file['name']} erzeugt ({who}, {file['w']}×{file['h']}, Fassung {file['version']}). Es erscheint als Karte mit Vorschau unter deiner Antwort; "
-            f"die Person kann es dort öffnen und herunterladen. Du siehst das Bild nicht. Sage kurz, was du beauftragt hast und welchen Weg du gewählt hast. "
-            f"Für Änderungen rufst du image_generate mit reference=\"{file['name']}\" auf.{self.usage_note()}"
+            f"die Person kann es dort öffnen und herunterladen. "
+        )
+        tail = f"Für Änderungen rufst du image_generate mit reference=\"{file['name']}\" auf.{self.usage_note()}"
+        if not seen:
+            return head + "Du siehst das Bild diesmal nicht; sage kurz, was du beauftragt hast und welchen Weg du gewählt hast. " + tail
+        return ToolResult(
+            head + "Du siehst es unten verkleinert. Prüfe es gegen den Wunsch (Motiv, Anzahl, Stil, Text im Bild). Weicht etwas klar ab, sage es offen oder erzeuge es "
+            "einmal neu mit genauerem prompt (kostet Geld); sonst beschreibe in einem Satz, was zu sehen ist, und welchen Weg du gewählt hast. " + tail,
+            seen,
         )
 
-    async def image_svg(self, args: dict) -> str:
+    async def image_svg(self, args: dict) -> str | ToolResult:
         tid = self._next_id()
         title = re.sub(r"\s+", " ", str(args.get("title") or "")).strip()[:60]
         label = tr("Bild zeichnen: {name}", name=title) if title else tr("Bild zeichnen")
@@ -535,10 +579,12 @@ class ImageToolbox:
             self._event(tid, label, "error", str(exc)[:200])
             raise
         self._event(tid, tr("Bild gezeichnet: {name}", name=file["name"]), "ok", file=file)
-        return (
-            f"SVG {file['name']} gespeichert (Fassung {file['version']}). Es erscheint als Karte mit Vorschau unter deiner Antwort. "
-            f"Du siehst die Zeichnung nicht; sage kurz, was sie zeigt. Für Änderungen lies den Quelltext mit file_read(\"{file['name']}\"), ändere ihn und rufe image_svg mit reference=\"{file['name']}\" auf."
-        )
+        head = f"SVG {file['name']} gespeichert (Fassung {file['version']}). Es erscheint als Karte mit Vorschau unter deiner Antwort. "
+        tail = f"Für Änderungen lies den Quelltext mit file_read(\"{file['name']}\"), ändere ihn und rufe image_svg mit reference=\"{file['name']}\" auf."
+        seen = await self._look(file["name"], src.encode("utf-8"))
+        if not seen:
+            return head + "Du siehst die Zeichnung diesmal nicht; sage kurz, was sie zeigt. " + tail
+        return ToolResult(head + "Du siehst sie unten gezeichnet. Behebe nur klare Fehler (überlappender Text, abgeschnittene Teile, falsche Anordnung), höchstens einmal. " + tail, seen)
 
     def specs(self) -> list[ToolSpec]:
         title = {"type": "string", "description": "Kurzer Titel des Bildes (2 bis 5 Wörter), daraus entsteht der Dateiname"}
@@ -561,5 +607,11 @@ class ImageToolbox:
             "image_svg", IMAGE_SVG_TEXT,
             {"type": "object", "properties": {"svg": {"type": "string", "description": "Vollständiger SVG-Quelltext mit viewBox"}, "title": title, "reference": reference}, "required": ["svg", "title"]},
             self.image_svg, "execute",
+        ))
+        specs.append(ToolSpec(
+            "image_view",
+            "Zeigt dir ein Bild dieses Chats (erzeugt, als SVG gezeichnet oder von der Person angehängt), damit du es ansehen kannst, etwa vor einer Änderung oder wenn die Person darauf Bezug nimmt.",
+            {"type": "object", "properties": {"name": {"type": "string", "description": "Dateiname des Bildes in diesem Chat (steht in der Karte unter der Antwort und in file_list)"}}, "required": ["name"]},
+            self.image_view,
         ))
         return specs
