@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.69.6",
+    "items": [
+      {
+        "de": {
+          "title": "Meine Schritte sind ruhiger",
+          "text": "Die Liste meiner Schritte unter einer Antwort sieht jetzt dezenter aus: ohne Hintergrund, mit feinen Linien, kleinerer Schrift und engeren Zeilen."
+        },
+        "en": {
+          "title": "My steps look calmer",
+          "text": "The list of my steps below an answer now looks more subtle: no background, thin lines, smaller text and tighter rows."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.69.5",
     "items": [
       {
