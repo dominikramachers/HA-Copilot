@@ -33,6 +33,7 @@ from .backend import (
     compose_system,
 )
 from .ha_tools import ToolError, ToolResult, ToolSpec
+from .taskcheck import TaskState
 from .i18n import tr
 
 log = logging.getLogger("copilot.openai")
@@ -305,6 +306,7 @@ class OpenAIBackend:
         personal_instructions: str | None = None,
         style: str | None = None,
         on_usage: Callable[[int], None] | None = None,
+        tasks: TaskState | None = None,
         **_: object,
     ) -> AsyncIterator[str]:
         model = model or self._model
@@ -382,6 +384,11 @@ class OpenAIBackend:
                         raise BackendError(tr("Die Verbindung zu OpenAI ist abgebrochen."))
                     calls = [i for i in output if i.get("type") == "function_call"]
                     if not calls:
+                        # Aufgabenliste: nicht aufhören, solange Punkte offen sind (höchstens zweimal erinnern)
+                        nudge = tasks.reminder() if tasks is not None and turn < turns - 1 else None
+                        if nudge:
+                            body["input"] = [*body["input"], *output, {"role": "user", "content": [{"type": "input_text", "text": nudge}]}]
+                            continue
                         break
                     if turn == turns - 1:
                         yield "\n\n" + tr("_Abgebrochen: zu viele Werkzeugaufrufe in einer Antwort._")
@@ -401,6 +408,8 @@ class OpenAIBackend:
         finally:
             if trace:
                 trace.close()
+        if tasks is not None and tasks.open_items():
+            yield tasks.leftover_note()
 
     # --------------------------------------------------- Titel und Zusammenfassung
 

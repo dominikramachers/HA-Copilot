@@ -60,6 +60,8 @@ _HOME_WORDS = re.compile(
     r"light\w*|lamp\w*|heating|thermostat|blind\w*|socket\w*|vacuum|door\w*|scene\w*)\b",
     re.IGNORECASE,
 )
+# Mehrere Aufgaben in einer kurzen Nachricht („Mach X. Außerdem Y“, Aufzählung): nie „leicht“ (ab 0.69.5)
+_MULTI_PART = re.compile(r"(^\s*(\d+[.)]|[-*•])\s)|([.!?]\s+\S)|\b(außerdem|ausserdem|zusätzlich|danach|anschließend|sowie|und dann|und außerdem|also|additionally|afterwards|and then)\b", re.IGNORECASE | re.MULTILINE)
 _LIGHT_WORDS = re.compile(
     r"^\s*(hallo|hi|hey|moin|servus|guten (morgen|tag|abend)|danke\w*|thx|thanks|ok(ay)?|super|passt|"
     r"schalte?|mach|stell\w*|dimm\w*|öffne|schließe?|starte?|stopp\w*|"
@@ -134,6 +136,7 @@ def level_for(
         and stripped.count("\n") < 2
         and not _CODE_WORDS.search(stripped)
         and not _STRONG_WORDS.search(stripped)
+        and not _MULTI_PART.search(stripped)
         and (_LIGHT_WORDS.search(stripped) or effort == "low" or len(stripped) <= 40)
     ):
         level = LIGHT

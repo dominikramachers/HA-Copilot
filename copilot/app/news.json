@@ -1,5 +1,40 @@
 [
   {
+    "version": "0.69.5",
+    "items": [
+      {
+        "de": {
+          "title": "Ich halte mich an deinen Auftrag",
+          "text": "Ich gehe jeden Punkt deiner Nachricht einzeln durch und höre erst auf, wenn alles erledigt ist. Was ich nicht so machen kann, sage ich dir offen."
+        },
+        "en": {
+          "title": "I stick to your request",
+          "text": "I go through every point of your message one by one and only stop when everything is done. If I can't do something the way you asked, I tell you openly."
+        }
+      },
+      {
+        "de": {
+          "title": "Ich lese Karten ohne Grenze",
+          "text": "Bei Änderungen in Home Assistant lese ich den ganzen Kartencode und baue auf dem Vorhandenen auf, statt neue Fassungen anzulegen oder ein Standard-Symbol zu setzen."
+        },
+        "en": {
+          "title": "I read cards without limits",
+          "text": "When I change Home Assistant, I read the full card code and build on what exists, instead of adding new versions or using a default icon."
+        }
+      },
+      {
+        "de": {
+          "title": "Neue Anzeige beim Arbeiten",
+          "text": "Wenn ich arbeite, siehst du vier orange Punkte, wie lange es dauert und was ich gerade tue. Jeden Schritt kannst du aufklappen und meine Anfrage dazu lesen."
+        },
+        "en": {
+          "title": "New look while I work",
+          "text": "While I work, you see four orange dots, how long it takes and what I am doing. You can open each step and read my request."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.69.4",
     "items": [
       {

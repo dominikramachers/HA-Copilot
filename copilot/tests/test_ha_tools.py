@@ -388,16 +388,16 @@ def test_level_none_and_missing_connection_offer_no_ha_tools(store):
         app, backend, seen = ha_app(store, offline, memory_enabled=False)
         chat = await new_chat(app)
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi"})
-        assert seen["tools"] == ["artifact_create", "artifact_read", "artifact_update", "ask_user", "design_guide", "file_create", "file_edit", "file_list", "file_preview", "file_read", "image_svg", "image_view", "skill_save", "web_fetch"]
+        assert seen["tools"] == ["artifact_create", "artifact_read", "artifact_update", "ask_user", "design_guide", "file_create", "file_edit", "file_list", "file_preview", "file_read", "image_svg", "image_view", "skill_save", "task_list", "web_fetch"]
         app, backend, seen = ha_app(store, offline, memory_enabled=False, web_access_default="off")
         chat = await new_chat(app)
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi"})
-        assert seen["tools"] == ["artifact_create", "artifact_read", "artifact_update", "ask_user", "design_guide", "file_create", "file_edit", "file_list", "file_preview", "file_read", "image_svg", "image_view", "skill_save"]
+        assert seen["tools"] == ["artifact_create", "artifact_read", "artifact_update", "ask_user", "design_guide", "file_create", "file_edit", "file_list", "file_preview", "file_read", "image_svg", "image_view", "skill_save", "task_list"]
         # ... und ohne das nur Artefakte, Skills und Rückfragen (ask_user)
         app, backend, seen = ha_app(store, offline, memory_enabled=False, files_enabled=False, web_access_default="off")
         chat = await new_chat(app)
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi"})
-        assert seen["tools"] == ["artifact_create", "artifact_read", "artifact_update", "ask_user", "skill_save"]
+        assert seen["tools"] == ["artifact_create", "artifact_read", "artifact_update", "ask_user", "skill_save", "task_list"]
 
     asyncio.run(scenario())
 
