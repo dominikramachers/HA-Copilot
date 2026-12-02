@@ -24,6 +24,16 @@
       },
       {
         "de": {
+          "title": "Tippen, während ich antworte",
+          "text": "Du kannst schon die nächste Nachricht schreiben, während ich noch antworte. Abgeschickt wird sie erst danach, und Enter bricht meine Antwort nicht mehr ab."
+        },
+        "en": {
+          "title": "Type while I answer",
+          "text": "You can already write your next message while I am still answering. It is sent only afterwards, and Enter no longer interrupts my answer."
+        }
+      },
+      {
+        "de": {
           "title": "Ich sehe meine erzeugten Bilder",
           "text": "Wenn ich ein Bild für dich erzeuge oder zeichne, sehe ich es selbst und kann es prüfen. Du musst es nicht mehr in den Chat kopieren, damit ich es ändern kann."
         },

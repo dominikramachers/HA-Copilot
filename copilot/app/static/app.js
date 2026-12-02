@@ -7077,7 +7077,7 @@ function setStreaming(active) {
   button.replaceChildren(icon(active ? "stop" : "arrowUp", active));
   button.classList.toggle("stop", active);
   button.setAttribute("aria-label", active ? tr("Antwort stoppen") : tr("Senden"));
-  $("input").readOnly = active;
+  // Das Eingabefeld bleibt frei: Man kann schon die nächste Nachricht vorbereiten, gesendet wird nach der Antwort.
 }
 
 function autosize() {
@@ -7697,7 +7697,6 @@ function questionCard(chatId, ev) {
 function setAsking(card) {
   state.asking = card || null;
   const input = $("input");
-  input.readOnly = !!state.streaming && !card;
   input.placeholder = card ? tr("Oder direkt antworten …") : composerPlaceholder();
   if (card && !window.matchMedia("(pointer: coarse)").matches && !input.value.trim()) card.focus({ preventScroll: true });
 }
@@ -10742,6 +10741,10 @@ async function init() {
       event.preventDefault(); // Liste fortführen (Umschalt+Enter; am Handy Enter)
     } else if (event.key === "Enter" && !event.shiftKey && !touch) {
       event.preventDefault();
+      if (state.streaming && !state.asking) {  // Enter stoppt die Antwort nicht (das tut nur der Stopp-Knopf); der Text bleibt als Entwurf stehen
+        if ($("input").value.trim()) toast(tr("Die Antwort läuft noch. Dein Text bleibt stehen, senden kannst du danach."));
+        return;
+      }
       submitComposer().catch(() => {});
     } else if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && listTab($("input"), event.shiftKey)) {
       event.preventDefault();
