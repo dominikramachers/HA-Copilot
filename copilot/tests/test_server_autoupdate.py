@@ -301,6 +301,47 @@ def test_package_decisions_and_skip(tmp_path):
     assert auto.set_skip("srv1", False, "Dominik")["skip_next"] is False
 
 
+def test_bulk_package_decisions_skip_what_cannot_be_included(tmp_path):
+    hub, row, agent, _ = make(tmp_path, [pkg("nginx"), pkg("curl"), pkg("held", held=True)])
+    auto = hub.autoupdate
+    auto.save_settings("srv1", {"enabled": True, "mode": "security"}, "Dominik")
+    auto._store_report("srv1", json.loads(asyncio.run(agent.call("srv1", "update_candidates"))))
+    entries = [{"package": n, "decision": "include", "once": True} for n in ("nginx", "curl", "held")]
+    view = auto.set_packages("srv1", entries, "Dominik")
+    status = {i["name"]: i["status"] for i in view["preview"]["items"]}
+    assert status["nginx"] == status["curl"] == "include" and status["held"] != "include"  # das gesperrte Paket wird übergangen, der Rest geht durch
+    view = auto.set_packages("srv1", [{"package": n, "decision": "clear", "once": False} for n in ("nginx", "curl")], "Dominik")
+    assert auto.repo.overrides("srv1") == {}
+    with pytest.raises(serverlib.ServerError):
+        auto.set_packages("srv1", [{"package": "bad name", "decision": "include"}], "x")
+    with pytest.raises(serverlib.ServerError):
+        auto.set_packages("srv1", [{"package": "nginx", "decision": "maybe"}], "x")
+
+
+def test_running_state_carries_kind_and_package_count_for_the_progress_bar(tmp_path):
+    async def scenario():
+        hub, row, agent, results = make(tmp_path, [pkg("libc6"), pkg("nginx")])
+        auto = hub.autoupdate
+        seen = []
+        original = agent.execute
+
+        async def spy(ref, plan):
+            seen.append(dict(auto._running[row["id"]]))
+            return await original(ref, plan)
+
+        hub.execute = spy
+        auto.start("srv1", "Dominik")
+        assert auto.view("srv1")["running"]["kind"] == "install"
+        await asyncio.gather(*auto._tasks)
+        upgrade_phase = [r for r in seen if r["phase"] == "install"][-1]
+        assert upgrade_phase["kind"] == "install" and upgrade_phase["total"] == 1 and upgrade_phase["since"]
+        assert auto.view("srv1")["running"] is None
+        auto.start_refresh("srv1", "Dominik")
+        assert auto.view("srv1")["running"]["kind"] == "check"  # nur Prüfen: der Balken läuft ohne Schritte
+        await asyncio.gather(*auto._tasks)
+    asyncio.run(scenario())
+
+
 # ------------------------------------------------------------------------------------------------ Zeitplan im Hub
 
 

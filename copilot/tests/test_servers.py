@@ -729,6 +729,12 @@ def test_autoupdate_through_the_api(api):
     assert admin.post(base + "/package", json={"package": "nginx", "decision": "include", "once": True}, headers=WRITE).status_code == 200
     assert admin.post(base + "/package", json={"package": "bad name;rm", "decision": "include", "once": True}, headers=WRITE).status_code in (400, 422)
     assert admin.post(base + "/package", json={"package": "nginx", "decision": "maybe", "once": True}, headers=WRITE).status_code in (400, 422)
+    many = [{"package": "nginx", "decision": "include", "once": True}, {"package": "curl", "decision": "exclude", "once": False}]
+    assert admin.post(base + "/packages", json={"packages": many}).status_code == 403  # ohne Schutz-Header
+    assert admin.post(base + "/packages", json={"packages": many}, headers=WRITE).status_code == 200  # Alle auswählen
+    assert dora.post(base + "/packages", json={"packages": many}, headers=WRITE).status_code == 403
+    assert admin.post(base + "/packages", json={"packages": []}, headers=WRITE).status_code in (400, 422)
+    assert admin.post(base + "/packages", json={"packages": [{"package": "bad name;rm", "decision": "include"}]}, headers=WRITE).status_code in (400, 422)
     assert admin.get("/api/servers").json()["servers"][0]["autoupdate"]["enabled"] is True
     assert admin.get("/api/servers/unknown/autoupdate").status_code == 404
     assert admin.post(base + "/run").status_code == 403  # ohne Schutz-Header

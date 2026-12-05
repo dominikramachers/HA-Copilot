@@ -5037,6 +5037,9 @@ const ACTION_TEXT = {
 // Aktionsarten, die in der Zusammenfassung der Liste eine eigene Angabe haben; alle anderen zählen als „weitere Schritte“.
 const ACTION_KINDS = ["read", "execute", "write", "knowledge", "knowledge-write", "memory", "memory-read", "skill", "skill-ext", "skill-write", "file", "file-edit", "file-read", "image", "web", "gh-read", "gh-write", "mcp-read", "mcp-write", "srv-read", "srv-write"];
 
+// Was in der Schrittzeile steht: Gedächtnis-Änderungen (Hinweis unter der Antwort), Artefakte (Karten), der Modellwechsel und Rückfragen haben ihren eigenen Platz.
+const isStep = (a) => !(a.kind === "memory" && a.status === "ok") && a.kind !== "artifact" && a.kind !== "model" && a.kind !== "question";
+
 function actionsEl(list = [], open = false) {
   const box = document.createElement("details");
   box.className = "act-log";
@@ -5045,7 +5048,7 @@ function actionsEl(list = [], open = false) {
   box.append(head, node("ul", "act-list"));
   box.update = (all) => {
     // Gelungene Gedächtnis-Änderungen zeigt der Hinweis unter der Antwort (memoryNoteEl); hier stehen sie nicht doppelt.
-    const items = all.filter((a) => !(a.kind === "memory" && a.status === "ok") && a.kind !== "artifact" && a.kind !== "model" && a.kind !== "question"); // Rückfragen zeigen ihre Antworten über dem Text, Artefakte zeigen ihre Karten, der Modellwechsel steht als Hinweis darüber
+    const items = all.filter(isStep);
     const ha = items.filter((a) => ["read", "execute", "write"].includes(a.kind));
     const changes = ha.filter((a) => a.kind !== "read").length;
     const kontext = items.filter((a) => a.kind === "knowledge").length;
@@ -6618,8 +6621,9 @@ function messageEl(role, text, files = [], actions = [], meta = {}) {
   const el = node("div", `msg ${role}`);
   if (role === "assistant") {
     if (actions.some((a) => a.kind === "model")) el.append(modelNoteEl(actions));
-    if (actions.some((a) => a.kind !== "model" && a.kind !== "question")) el.append(actionsEl(actions));
-    if (actions.some((a) => a.kind === "question")) { const box = node("div", "act-text"); renderAnswerInto(box, text, actions); el.append(box); }
+    const byStep = stepFlow(actions);
+    if (!byStep && actions.some((a) => a.kind !== "model" && a.kind !== "question")) el.append(actionsEl(actions));
+    if (byStep || actions.some((a) => a.kind === "question")) { const box = node("div", "act-text"); renderAnswerInto(box, text, actions); el.append(box); }
     else el.append(window.renderMarkdown(text));
     if (actions.some((a) => a.file)) el.append(fileCardsEl(actions));
     if (actions.some((a) => a.kind === "artifact" && a.artifact)) el.append(artifactCardsEl(actions));
@@ -7191,8 +7195,11 @@ async function consume(response, run, bubble) {
     parts.mem = memoryNoteEl([]);
     bubble.replaceChildren(parts.model, parts.log, parts.text, parts.files, parts.arts, parts.ctx, parts.mem, ...(run.busy ? [run.busy.el] : []));
     parts.log.addEventListener("toggle", () => syncBusy());
-    run.busy?.onToggle(() => { if (parts.log && !parts.log.hidden) parts.log.open = !parts.log.open; });
+    parts.text.addEventListener("toggle", () => syncBusy(), true); // „toggle“ steigt nicht auf: im Ablauf hört der Rahmen mit
+    run.busy?.onToggle(() => { const all = logs(); const open = !all.some((l) => l.open); all.forEach((l) => { l.open = open; }); });
   };
+  // Alle Schrittzeilen der Antwort: im Ablauf eine je Teilschritt, sonst die eine über dem Text
+  const logs = () => [...(parts.text ? parts.text.querySelectorAll(":scope > .act-log") : []), ...(parts.log && !parts.log.hidden ? [parts.log] : [])];
   // Was die Warteanzeige gerade zeigt: laufende Aktion, Rückfrage, Hinweistext oder (sobald Text kommt) nur das kleine Zeichen
   let statusText = "";
   const syncBusy = () => {
@@ -7201,7 +7208,7 @@ async function consume(response, run, bubble) {
     const waiting = out.actions.some((a) => a.status === "waiting") || cards.size > 0;
     const question = [...cards.values()].some((c) => c.answerDirect); // offene Auswahlfrage: „Wartet auf deine Antwort“
     const current = running.at(-1);
-    run.busy.set({ tool: current?.label || "", kind: current?.kind || "", recap: running.length ? "" : recapOf(out.actions), status: statusText, waiting, question, stopping: !!run.stopping, streaming: !!out.answer && !running.length && !waiting && !run.stopping, hasSteps: !!parts.log && !parts.log.hidden, stepsOpen: !!parts.log?.open });
+    run.busy.set({ tool: current?.label || "", kind: current?.kind || "", recap: running.length ? "" : recapOf(out.actions), status: statusText, waiting, question, stopping: !!run.stopping, streaming: !!out.answer && !running.length && !waiting && !run.stopping, hasSteps: logs().length > 0, stepsOpen: logs().some((l) => l.open) });
   };
   let frame = 0;
   const paint = () => {
@@ -7209,6 +7216,7 @@ async function consume(response, run, bubble) {
     if (run.detached) return;
     build();
     renderAnswerInto(parts.text, out.answer, out.actions); // gleicht ab: Codeblöcke und ihre Knöpfe bleiben bestehen (Kopieren geht schon beim Schreiben)
+    syncBusy();
     followAnswer(bubble);
   };
   try {
@@ -7223,9 +7231,11 @@ async function consume(response, run, bubble) {
       } else if (ev.type === "tool") {
         byId.set(ev.id, { label: ev.label, kind: ev.kind, status: ev.status, note: ev.note || "", file: ev.file || null, link: ev.link || "", undo: ev.undo || null, artifact: ev.artifact || null, context: ev.context || null, question: ev.question || null, at: ev.at ?? null, detail: ev.detail || "" });
         out.actions = [...byId.values()];
-        if (ev.kind === "question" && !frame) frame = requestAnimationFrame(paint); // beantwortete Rückfrage gleich in den Text setzen
+        if (!frame) frame = requestAnimationFrame(paint); // Schritt oder beantwortete Rückfrage gleich an ihre Stelle im Text setzen
         if (!run.detached) {
-          build(); parts.model.update(out.actions); parts.log.update(out.actions); parts.files.update(out.actions); parts.arts.update(out.actions); parts.ctx.update(out.actions); parts.mem.update(out.actions); followAnswer(bubble);
+          build(); parts.model.update(out.actions);
+          if (stepFlow(out.actions)) parts.log.hidden = true; else parts.log.update(out.actions); // im Ablauf stehen die Schritte zwischen dem Text
+          parts.files.update(out.actions); parts.arts.update(out.actions); parts.ctx.update(out.actions); parts.mem.update(out.actions); followAnswer(bubble);
           // Ein neues oder geändertes Artefakt öffnet sich am Laptop und Tablet gleich neben dem Chat (am Handy erst per Karte)
           if (ev.artifact && ev.status === "ok" && window.matchMedia("(min-width: 1000px)").matches && (artifactUi.id === ev.artifact.id || !artifactUi.seen.has(ev.artifact.id + ":" + ev.id))) {
             artifactUi.seen.add(ev.artifact.id + ":" + ev.id);
@@ -7773,13 +7783,6 @@ function answerDirect() {
 // Beantwortete Rückfragen im Text der Antwort, an der Stelle, an der die KI gefragt hat (wie bei Claude):
 // umrandeter Block, je Frage die Frage in Grau und darunter die Antwort. ``at`` ist die Stelle im Antworttext
 // (UTF-16 wie in JavaScript); fehlt sie, steht der Block am Anfang.
-function askedOf(actions, length) {
-  return actions
-    .filter((a) => a.kind === "question" && Array.isArray(a.question) && a.question.length)
-    .map((a) => ({ a, at: Number.isInteger(a.at) ? Math.max(0, Math.min(a.at, length)) : 0 }))
-    .sort((x, y) => x.at - y.at);
-}
-
 function answeredCard(action) {
   const box = node("div", "q-answered");
   box.setAttribute("role", "group");
@@ -7792,23 +7795,56 @@ function answeredCard(action) {
   return box;
 }
 
-// Antworttext mit eingeschobenen Rückfragen darstellen: Text, Block, Text … (während des Schreibens und danach gleich)
+// Läuft die Antwort in Teilschritten (jeder Schritt kennt seine Stelle im Text, `at`)? Dann stehen Text und Schrittzeilen abwechselnd.
+// Ältere Antworten ohne diese Angabe behalten die eine Zeile über dem Text.
+const stepFlow = (actions) => actions.some((a) => isStep(a) && Number.isInteger(a.at));
+
+// Stationen der Antwort in der Reihenfolge, wie sie entstanden: Schritte (in einer Zeile zusammengefasst, solange dazwischen kein Text kam) und beantwortete Rückfragen.
+function flowOf(actions, text) {
+  const cut = (n) => Math.max(0, Math.min(n, text.length));
+  const byStep = stepFlow(actions);
+  const entries = [];
+  for (const a of actions) {
+    if (a.kind === "question") {
+      if (Array.isArray(a.question) && a.question.length) entries.push({ type: "question", a, at: Number.isInteger(a.at) ? cut(a.at) : 0 });
+    } else if (byStep && isStep(a)) {
+      const at = Number.isInteger(a.at) ? cut(a.at) : 0;
+      const last = entries.at(-1);
+      // Nur Leerraum zwischen zwei Schritten ist kein Zwischenstand
+      if (last && last.type === "steps" && !text.slice(last.at, at).trim()) last.items.push(a);
+      else entries.push({ type: "steps", at, items: [a] });
+    }
+  }
+  return entries.sort((x, y) => x.at - y.at);
+}
+
+// Antworttext mit eingeschobenen Rückfragen und Schrittzeilen darstellen: Text, Block, Text … (während des Schreibens und danach gleich)
 function renderAnswerInto(box, text, actions) {
-  const asked = askedOf(actions, text.length);
-  if (!asked.length) {
-    if (box.dataset.split) { box.replaceChildren(); delete box.dataset.split; }
+  const entries = flowOf(actions, text);
+  if (!entries.length) {
+    if (box.dataset.split) { box.replaceChildren(); delete box.dataset.split; box._flow = null; }
     window.renderMarkdownInto(box, text);
     return;
   }
-  const key = asked.map((q) => `${q.at}:${q.a.question.length}`).join(",");
+  const sig = (e) => (e.type === "question" ? `q:${e.at}:${e.a.question.length}` : `s:${e.at}`);
+  const key = entries.map(sig).join(",");
   if (box.dataset.split !== key) {
-    box.replaceChildren();
+    // Schrittzeilen, die schon da waren, bleiben bestehen (aufgeklappt bleibt aufgeklappt)
+    const before = box._flow || { sigs: [], els: [], segs: [] };
+    const els = entries.map((e, i) => (before.sigs[i] === sig(e) ? before.els[i] : e.type === "question" ? answeredCard(e.a) : actionsEl([])));
+    const segs = entries.map((_, i) => before.segs[i] || node("div", "q-seg"));
+    segs.push(before.segs[entries.length] || node("div", "q-seg"));
+    box.replaceChildren(segs[0], ...entries.flatMap((_, i) => [els[i], segs[i + 1]]));
+    box._flow = { sigs: entries.map(sig), els, segs };
     box.dataset.split = key;
-    box.append(node("div", "q-seg"));
-    for (const q of asked) box.append(answeredCard(q.a), node("div", "q-seg"));
   }
-  const segs = box.querySelectorAll(":scope > .q-seg");
-  const cuts = [0, ...asked.map((q) => q.at), text.length];
+  const { els, segs } = box._flow;
+  entries.forEach((e, i) => {
+    if (e.type !== "steps") return;
+    const state = e.items.map((a) => `${a.label}|${a.status}|${a.note}|${a.detail || ""}`).join("\n"); // nur neu zeichnen, wenn sich etwas geändert hat
+    if (els[i].dataset.state !== state) { els[i].dataset.state = state; els[i].update(e.items); }
+  });
+  const cuts = [0, ...entries.map((e) => e.at), text.length];
   segs.forEach((seg, i) => {
     const piece = text.slice(cuts[i], cuts[i + 1]);
     seg.hidden = !piece.trim();

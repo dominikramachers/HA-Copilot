@@ -80,8 +80,17 @@ EFFICIENCY_RULES = (
     "Sparsam arbeiten: Rufe voneinander unabhängige Werkzeuge in einem Zug gemeinsam auf (mehrere Aufrufe in einer Antwort), statt eines nach dem anderen. "
     "Hole nur, was die Aufgabe braucht (gezielt suchen oder filtern, kleine Ausschnitte), und lies nichts noch einmal, was du in dieser Antwort schon gesehen hast. "
     "Ändere Dateien, Karten und Konfigurationen an der betroffenen Stelle, statt sie ganz neu zu schreiben. "
-    "Schreibe zwischen den Werkzeugaufrufen keine Zwischenberichte; die Antwort kommt am Ende. "
     "Sparsam heißt nie, Prüfschritte wegzulassen, die für das verlangte Ergebnis nötig sind."
+)
+
+# Zwischenstände (ab 0.70.1): Bei größeren Aufgaben meldet sich die KI nach jedem Teilschritt kurz im Chat, statt erst am Ende.
+# Die Oberfläche setzt diese Sätze zwischen die eingeklappten Schrittzeilen (Position je Schritt: `at` in main.Run.push).
+PROGRESS_RULES = (
+    "In Teilschritten arbeiten: Besteht die Aufgabe aus mehreren Abschnitten (zum Beispiel erst nachsehen, dann ändern, dann prüfen), "
+    "schreibe nach jedem abgeschlossenen Abschnitt und vor dem nächsten ein bis zwei kurze Sätze in einfacher Sprache: was jetzt fertig ist "
+    "oder was unerwartet war, und was du als Nächstes tust (etwa „Die Karte ist gespeichert. Jetzt prüfe ich, ob sie angezeigt wird.“). "
+    "Kein Satz nach jedem einzelnen Werkzeugaufruf, keiner bei kleinen Anfragen mit ein oder zwei Aufrufen, keine Technik und keine langen Listen; "
+    "wiederhole in der Antwort am Ende nicht, was schon in einem Zwischenstand stand, sondern fasse nur das Ergebnis zusammen."
 )
 
 
@@ -116,7 +125,7 @@ def compose_system(
         base = base.replace(NO_TOOLS, NO_TOOLS_WEB)
     base += "\n\n" + FAITHFUL_RULES
     if tools or web:
-        base += " " + EFFICIENCY_RULES
+        base += " " + EFFICIENCY_RULES + " " + PROGRESS_RULES
     if note:
         base += "\n\n" + note.strip()
     if personal and personal.strip():

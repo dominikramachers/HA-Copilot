@@ -1,5 +1,40 @@
 [
   {
+    "version": "0.70.1",
+    "items": [
+      {
+        "de": {
+          "title": "Ich zeige den Fortschritt",
+          "text": "Wenn ich Updates auf einem Server einspiele, siehst du jetzt einen Balken. Er zeigt, bei welchem Schritt ich bin und wie lange es schon läuft."
+        },
+        "en": {
+          "title": "I show the progress",
+          "text": "When I install updates on a server, you now see a bar. It shows which step I am on and how long it has been running."
+        }
+      },
+      {
+        "de": {
+          "title": "Alle Updates auf einmal wählen",
+          "text": "In der Liste der Updates kannst du jetzt alle Pakete einer Gruppe mit einem Häkchen auswählen. Die Gruppe bleibt dabei offen."
+        },
+        "en": {
+          "title": "Choose all updates at once",
+          "text": "In the list of updates you can now select all packages of a group with one tick. The group stays open while you do it."
+        }
+      },
+      {
+        "de": {
+          "title": "Ich melde mich zwischendurch",
+          "text": "Bei größeren Aufgaben sage ich dir jetzt kurz, was schon fertig ist und was ich als Nächstes mache. So musst du nicht bis zum Schluss warten."
+        },
+        "en": {
+          "title": "I check in along the way",
+          "text": "On bigger tasks I now tell you briefly what is already done and what I do next. So you do not have to wait until the very end."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.70.0",
     "items": [
       {
