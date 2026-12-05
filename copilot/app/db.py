@@ -786,6 +786,7 @@ def _free_name(name: str, taken: set[str], split_ext: bool) -> str:
 class Store:
     def __init__(self, path: Path | str) -> None:
         self._lock = threading.RLock()
+        self.image_keep_days = 30  # Mindestdauer für Bilder in Chats; main.py setzt sie aus images.keep_days
         self.pfiles_dir = Path(path).parent / "project_files"  # Originale der Projektdateien; die Angaben stehen in der Tabelle knowledge
         self.files_dir = Path(path).parent / "outfiles"  # erzeugte Dateien (Inhalt); die Angaben dazu stehen in der Tabelle outfiles
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
@@ -2693,6 +2694,8 @@ class Store:
         """
         _require(profile_id)
         origin = "attached" if origin == "attached" else "ai"
+        if str(mime).startswith("image/"):
+            keep_days = max(keep_days, self.image_keep_days)  # Bilder bleiben länger als andere Dateien (Option images.keep_days)
         file_id = uuid.uuid4().hex
         now = datetime.now(timezone.utc)
         with self._lock:
@@ -2715,6 +2718,25 @@ class Store:
                 target.unlink(missing_ok=True)
                 raise
         return {"id": file_id, "name": name, "mime": mime, "size": len(data)}
+
+    def outfile_extend_images(self, days: int) -> int:
+        """Vorhandene Bilder auf mindestens ``days`` Tage ab ihrer Erzeugung verlängern (nie verkürzen); liefert die Anzahl."""
+        days = max(1, int(days))
+        changed = 0
+        with self._lock:
+            with self._conn:
+                rows = self._conn.execute(
+                    "SELECT id, created_at, expires_at FROM outfiles WHERE mime LIKE 'image/%' AND expires_at > ?", (_now(),)
+                ).fetchall()
+                for r in rows:
+                    try:
+                        want = (datetime.fromisoformat(r["created_at"]) + timedelta(days=days)).isoformat(timespec="seconds")
+                    except ValueError:
+                        continue
+                    if want > r["expires_at"]:
+                        self._conn.execute("UPDATE outfiles SET expires_at = ? WHERE id = ?", (want, r["id"]))
+                        changed += 1
+        return changed
 
     def outfile_open(self, profile_id: str, file_id: str) -> tuple[dict[str, Any], Path] | None:
         """Datei zum Herunterladen: nur für den Besitzer und solange sie nicht abgelaufen ist."""

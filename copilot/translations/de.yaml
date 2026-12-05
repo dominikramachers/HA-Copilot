@@ -135,6 +135,9 @@ configuration:
       limit_month:
         name: Bilder im Monat, alle zusammen
         description: Wie viele Bilder von OpenAI oder Google alle Personen zusammen im Monat erzeugen dürfen (Standard 30, 0 = kein Limit). Darüber fragt der Chat vor jedem weiteren Bild nach (Zulassen oder Ablehnen). SVG-Zeichnungen der KI zählen nicht, sie kosten nichts.
+      keep_days:
+        name: Bilder in Chats aufbewahren (Tage)
+        description: So lange bleiben Bilder in den Chats sichtbar und für die KI erreichbar, erzeugte wie angehängte (Standard 30, 1 bis 365). Danach werden sie gelöscht und der Chat zeigt an Stelle des Bildes einen Hinweis. Andere Dateien (Word, Excel, PDF …) bleiben unverändert 14 Tage. Eine größere Zahl verlängert auch schon vorhandene Bilder; der Speicher je Person ist weiterhin begrenzt.
   voice:
     name: Sprechen mit der KI
     description: Alles zum Sprechen mit der KI (Mikrofon-Knopf im Chat) in einer Gruppe. Wer sprechen darf, steht hier als Standard und je Benutzer bei „Sprechen mit der KI“ (voice_access).

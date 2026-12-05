@@ -7,7 +7,7 @@ Ein Überblick über alles, was HA Copilot kann, mit den Einstellungen, die dazu
 ## Chat
 
 - Antworten erscheinen als **Live-Stream** mit Markdown, verschachtelten Stichpunkten, Tabellen und Codeblöcken (kompakt, mit Knöpfen zum Kopieren und Herunterladen, schon während die Antwort läuft). Vollständige HTML-Seiten bekommen eine **Vorschau**, die abgeschottet und ohne Netzwerk läuft.
-- **Antworten laufen auf dem Server weiter.** Du kannst den Chat wechseln, die Seite neu laden oder den Tab schließen; die Antwort wird trotzdem fertig und steht danach als ungelesen in der Liste. Mit „Stopp“ brichst du sie ab.
+- **Antworten laufen auf dem Server weiter.** Du kannst den Chat wechseln, die Seite neu laden oder den Tab schließen; die Antwort wird trotzdem fertig und steht danach als ungelesen in der Liste. Mit „Stopp“ brichst du sie ab (seit 0.70.0 sofort mit „Wird abgebrochen …“; ohne Teilantwort kommt deine Nachricht samt Anhängen zurück ins Eingabefeld).
 - **Aktionen der KI in einer Zeile (wie in Claude):** Über der Antwort steht, was die KI getan hat, als eine ruhige Zeile mit Pfeil („3 Aktionen in Home Assistant, davon 1 Änderung“). Ein Klick klappt jeden einzelnen Schritt auf. Auch **während** der Antwort bleibt die Liste zu: Im Chat siehst du nur die Aktion, die gerade läuft. Schlägt etwas fehl, steht dort in Rot „nicht ausgeführt“.
 
 | Aktionen zusammengefasst | Aufgeklappt |
@@ -216,7 +216,7 @@ Mehr: [Web, Modell und Nutzungslimit](../copilot/DOCS.md#web-modell-und-nutzungs
 
 ## Dateien erzeugen
 
-Auf Wunsch legt die KI **Word, Excel, PowerPoint, PDF** und Skripte (PowerShell, Shell, Python …) an. Unter der Antwort erscheint eine Karte mit Download. Die Dateien bleiben 14 Tage und gehören nur dir. Abschalten mit `chat.files_enabled: false`.
+Auf Wunsch legt die KI **Word, Excel, PowerPoint, PDF** und Skripte (PowerShell, Shell, Python …) an. Unter der Antwort erscheint eine Karte mit Download. Die Dateien bleiben 14 Tage (Bilder 30 Tage, einstellbar mit `images.keep_days`) und gehören nur dir. Abschalten mit `chat.files_enabled: false`.
 
 ![Dateifenster mit Vorschau einer Excel-Tabelle](screenshots/dateifenster-tabelle.png)
 
@@ -318,7 +318,7 @@ In den **Einstellungen** zeigt die **Einrichtungsprüfung**, was fehlt, mit den 
 
 ## Sicherheit und Datenschutz
 
-- Chats liegen in einer SQLite-Datenbank im Add-on-Speicher (Teil jeder HA-Sicherung). Texte deiner Nachrichten und Anhänge gehen zur Beantwortung an Anthropic, in einem Chat mit einem ChatGPT-Modell (nur wenn der Administrator ChatGPT eingeschaltet hat) stattdessen an OpenAI, nie an beide; nur wenn du Bilder von OpenAI oder Google erzeugen lässt (eigene Schlüssel nötig), gehen der Bildwunsch und ein Referenzbild an den gewählten Anbieter, sonst an niemanden. Kopien von Anhängen (für das Bearbeiten) liegen für 14 Tage im Datenordner des Add-ons und verschwinden mit dem Chat.
+- Chats liegen in einer SQLite-Datenbank im Add-on-Speicher (Teil jeder HA-Sicherung). Texte deiner Nachrichten und Anhänge gehen zur Beantwortung an Anthropic, in einem Chat mit einem ChatGPT-Modell (nur wenn der Administrator ChatGPT eingeschaltet hat) stattdessen an OpenAI, nie an beide; nur wenn du Bilder von OpenAI oder Google erzeugen lässt (eigene Schlüssel nötig), gehen der Bildwunsch und ein Referenzbild an den gewählten Anbieter, sonst an niemanden. Kopien von Anhängen (für das Bearbeiten) liegen für 14 Tage, Bilder für 30 Tage (`images.keep_days`), im Datenordner des Add-ons und verschwinden mit dem Chat.
 - Jede Abfrage ist auf das Profil gefiltert; Benutzer sehen nie die Chats anderer. Ausnahmen gibt es nur, wenn du einen Chat selbst teilst (siehe oben); öffentliche Links sind standardmäßig aus.
 - Rechte setzt der Server durch, nicht die KI. Alles, was von außen kommt (Home Assistant, Web, GitHub, Konnektoren, Dateien), gilt für die KI als Information und nicht als Anweisung; nach dem Lesen fremder Inhalte fragt jede Änderung im Chat nach.
 - Die Domain-Anmeldung prüft die Identität serverseitig (OpenID Connect mit PKCE), Sitzungen liegen serverseitig, Cookies sind `Secure` und `HttpOnly`.

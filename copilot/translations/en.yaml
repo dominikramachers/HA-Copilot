@@ -135,6 +135,9 @@ configuration:
       limit_month:
         name: Images per month, everyone together
         description: How many images from OpenAI or Google all people together may create per month (default 30, 0 = no limit). Beyond that the chat asks before every further image (allow or deny). SVG drawings by the AI do not count, they are free.
+      keep_days:
+        name: Keep images in chats (days)
+        description: How long images stay visible in the chats and reachable for the AI, generated and attached ones alike (default 30, 1 to 365). After that they are deleted and the chat shows a notice instead of the image. Other files (Word, Excel, PDF …) stay at 14 days. A larger number also extends images that already exist; the storage per person is still capped.
   voice:
     name: Talking to the AI
     description: Everything about talking to the AI (microphone button in the chat) in one group. Who may talk is set here as the default and per user with “Talking to the AI” (voice_access).

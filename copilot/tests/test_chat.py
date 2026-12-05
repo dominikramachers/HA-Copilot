@@ -46,10 +46,11 @@ def test_second_message_replays_history_and_keeps_title(client, backend):
     chat_id = new_chat(client)
     send(client, chat_id, "Erste Frage")
     send(client, chat_id, "Zweite Frage")
-    assert backend.calls[1]["history"] == [
+    assert [{k: v for k, v in m.items() if k != "at"} for m in backend.calls[1]["history"]] == [
         {"role": "user", "content": "Erste Frage"},
         {"role": "assistant", "content": "Hallo Welt"},
     ]
+    assert all(m["at"] for m in backend.calls[1]["history"])  # die Uhrzeit jeder Nachricht geht mit (steht dann am Block)
     assert backend.calls[1]["effort"] == "medium"  # Standardwert aus der Konfiguration
     assert client.get("/api/chats", headers=as_user(ADM01)).json()[0]["title"] == "Erste Frage"
 

@@ -596,6 +596,7 @@ async def _pump(factory: Callable[[], AsyncIterator[str]], interval: float) -> A
             queue.put_nowait(("error", exc))
 
     task = asyncio.create_task(produce())
+    clean = False
     try:
         while True:
             try:
@@ -606,12 +607,29 @@ async def _pump(factory: Callable[[], AsyncIterator[str]], interval: float) -> A
             if kind == "piece":
                 yield value
             elif kind == "end":
+                clean = True
                 return
             else:
+                clean = True  # der Erzeuger ist mit dem Fehler ohnehin fertig
                 raise value
     finally:
         task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        if clean or task.done():
+            await asyncio.gather(task, return_exceptions=True)
+        else:
+            # Abbruch (Stopp-Knopf): Das Beenden des Claude-Programms kann einige Sekunden dauern (es wird erst höflich gebeten,
+            # dann beendet). Darauf wartet die Antwort nicht, sonst hinge die Oberfläche so lange am Stopp.
+            _closing.add(task)
+            task.add_done_callback(_closed)
+
+
+_closing: set[asyncio.Task] = set()  # abgebrochene Erzeuger, die noch aufräumen (Referenz halten, bis sie fertig sind)
+
+
+def _closed(task: asyncio.Task) -> None:
+    _closing.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        log.debug("Aufräumen nach Abbruch meldete einen Fehler: %r", task.exception())
 
 
 ONLY_FILES_PROMPT = "(Die Nachricht enthält nur Anhänge, keinen weiteren Text. Gehe auf die Anhänge ein: fasse sie kurz zusammen und frage, was ich damit vorhabe.)"
@@ -657,6 +675,7 @@ class Run:
         self.error: str | None = None
         self.error_resets_at: int | None = None  # Nutzungslimit erreicht: Unix-Zeit der Rücksetzung
         self.kept = False  # Teilantwort trotz Fehler gespeichert
+        self.stopped = False  # die Person hat den Stopp-Knopf gedrückt (auch wenn der Lauf noch gar nicht gestartet war)
         self.title: str | None = None
         self.followers = 0
         self.started = time.monotonic()
@@ -724,6 +743,9 @@ class Run:
             if self.error_resets_at:
                 event["resets_at"] = self.error_resets_at
             return event
+        if self.stopped:
+            # Ohne Teilantwort ist die Frage wieder zurückgenommen: die Oberfläche legt Text und Anhänge zurück ins Eingabefeld
+            return {"type": "stopped", "kept": self.kept, "text": "" if self.kept or self.text == ONLY_FILES_PROMPT else self.text, "title": self.title}
         return {"type": "done", "title": self.title}
 
 
@@ -3125,7 +3147,7 @@ def register_chat_routes(
         text = quotes.with_quote(body.quote, text) if text else ""
         history = store.list_messages(profile.id, chat_id)
         if history is None:
-            raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
+            raise HTTPException(status_code=404, detail=tr("Dieser Chat existiert nicht mehr."))
         try:
             files = await asyncio.to_thread(filelib.parse, [(f.name, f.data) for f in body.files])
         except filelib.AttachmentError as exc:
@@ -3240,7 +3262,8 @@ def register_chat_routes(
                 regenerate = store.versions_pin(profile.id, chat_id, body.edit_message_id)  # nur bei der letzten Antwort
             cut = store.cut_from(profile.id, chat_id, body.edit_message_id)
             if cut is None:
-                raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
+                # Die Ansicht kennt die Nachricht noch, der Server nicht mehr (z. B. nach einem Abbruch): der Chat selbst ist da
+                raise HTTPException(status_code=404, detail=tr("Diese Nachricht gibt es nicht mehr. Die Ansicht wird aufgefrischt."))
             history = [m for m in history if m["id"] < body.edit_message_id]
 
         # Die Frage steht ab jetzt in der Datenbank: Seite neu laden oder Chat wechseln verliert sie nicht mehr.
@@ -3248,7 +3271,7 @@ def register_chat_routes(
         if question is None:
             if cut:
                 store.restore_cut(profile.id, chat_id, cut)
-            raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
+            raise HTTPException(status_code=404, detail=tr("Dieser Chat existiert nicht mehr."))
         if not regenerate:
             store.versions_clear(profile.id, chat_id)  # es geht mit einer neuen Frage weiter: nur die letzte Antwort hat Fassungen
         provisional = _title_from(_title_source(text, metas))
@@ -3394,7 +3417,7 @@ def register_chat_routes(
         if images_enabled:
             image_box = ImageToolbox(
                 store, profile.id, chat_id, images, record=run.push, next_id=run.next_tool_id,
-                keep_days=settings.files_keep_days, limit_month=settings.image_limit_month, ask=ask_image,
+                keep_days=settings.image_keep_days, limit_month=settings.image_limit_month, ask=ask_image,
                 # Gelesene Web- oder Dateiinhalte (und angehängte Dokumente) können Anweisungen enthalten: dann vor jedem Bild nachfragen
                 tainted=lambda: imported or any(f.kind != "image" for f in foreign_files) or any(a["kind"] in TAINTING_KINDS for a in run.actions.values()),
             )
@@ -3449,6 +3472,7 @@ def register_chat_routes(
             extra["tasks"] = task_state
         if specs:
             extra["tools"] = specs
+        extra["at"] = question["created_at"]  # Uhrzeit der Nachricht: steht an der Nachricht, nicht in der Systemanweisung (Prompt-Caching)
         extra["note"] = context.note([p.label or p.id for p in settings.profiles], level, any(s.name.startswith("ha_") for s in specs))
         if server_note:
             extra["note"] += "\n" + server_note
@@ -3499,6 +3523,8 @@ def register_chat_routes(
             error: str | None = None
             usagelib.bind(store, profile.id, "voice" if spoken else "chat")
             try:
+                if run.stopped:
+                    raise asyncio.CancelledError  # Stopp kam schon, während Anhänge noch verarbeitet wurden
                 if provider == "openai" and token_limit:
                     used_tokens = store.token_usage_total(usage_month, "openai")
                     if used_tokens >= token_limit:
@@ -3537,7 +3563,7 @@ def register_chat_routes(
                             summary, pending = new_summary, recent
                             run.push({"type": "compacted"})
                 context = ([{"role": "summary", "content": summary}] if summary else []) + [
-                    {"role": m["role"], "content": m["content"]} for m in pending
+                    {"role": m["role"], "content": m["content"], "at": m.get("created_at")} for m in pending
                 ]
                 async def run_research() -> None:
                     """Deep Research: Rückfrage, Tageslimit vormerken, Recherche in Schritten, Bericht als Antwort und als Datei."""
@@ -3624,7 +3650,7 @@ def register_chat_routes(
                 except TimeoutError:
                     error = tr("Zeitüberschreitung: ChatGPT hat nicht rechtzeitig geantwortet.") if provider == "openai" else tr("Zeitüberschreitung: Claude hat nicht rechtzeitig geantwortet.")
             except asyncio.CancelledError:
-                pass  # Stopp-Knopf oder Herunterfahren: vorhandene Teilantwort wird unten gespeichert
+                run.stopped = True  # Stopp-Knopf oder Herunterfahren: vorhandene Teilantwort wird unten gespeichert
             except _Declined as exc:
                 error = str(exc)
             except Exception:
@@ -3718,8 +3744,10 @@ def register_chat_routes(
     @app.post("/api/chats/{chat_id}/stop", status_code=204, dependencies=[Depends(write_guard)])
     async def stop(chat_id: str, profile: Profile = Depends(current_profile)) -> Response:
         run = live_run((profile.id, chat_id))
-        if run and not run.finished and run.task:
-            run.task.cancel()
+        if run and not run.finished:
+            run.stopped = True  # gilt auch, solange die Antwort noch startet (Anhänge werden verarbeitet): generate() prüft es als Erstes
+            if run.task:
+                run.task.cancel()
         return Response(status_code=204)
 
 
@@ -4403,6 +4431,9 @@ def main() -> None:
     for line in report.lines:
         (log.error if line.startswith("DATENBANK-FEHLER") else log.info)("Datensicherheit: %s", line)
     store = Store(DB_PATH)
+    store.image_keep_days = settings.image_keep_days
+    if (longer := store.outfile_extend_images(settings.image_keep_days)):
+        log.info("%d vorhandene Bilder auf %d Tage Aufbewahrung verlängert", longer, settings.image_keep_days)
     store.sync_profiles(p.id for p in settings.profiles)
     if (left := store.incognito_sweep(0)):  # nach einem Absturz liegen gebliebene Inkognito-Chats
         log.info("%d liegen gebliebene Inkognito-Chats gelöscht", left)

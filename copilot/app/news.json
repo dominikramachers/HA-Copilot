@@ -1,5 +1,40 @@
 [
   {
+    "version": "0.70.0",
+    "items": [
+      {
+        "de": {
+          "title": "Bilder bleiben länger",
+          "text": "Bilder in deinen Chats hebe ich jetzt 30 Tage lang auf, vorher waren es 14. Die Zeit kannst du in den Einstellungen ändern, von 1 bis 365 Tage."
+        },
+        "en": {
+          "title": "Pictures stay longer",
+          "text": "I now keep the pictures in your chats for 30 days instead of 14. You can change the time in the settings, from 1 to 365 days."
+        }
+      },
+      {
+        "de": {
+          "title": "Abbrechen geht schneller",
+          "text": "Wenn du mich stoppst, höre ich sofort auf. Deine Nachricht und die Anhänge stehen dann wieder im Eingabefeld, und du kannst sie ohne Fehlermeldung bearbeiten."
+        },
+        "en": {
+          "title": "Stopping is faster",
+          "text": "When you stop me, I stop right away. Your message and attachments are back in the input box, and you can edit them without an error message."
+        }
+      },
+      {
+        "de": {
+          "title": "Ich brauche weniger vom Kontingent",
+          "text": "Ich erinnere mich besser an das bisherige Gespräch und arbeite mit weniger Schritten. So reicht dein Kontingent länger, ohne dass ich ein anderes Modell brauche."
+        },
+        "en": {
+          "title": "I use less of your allowance",
+          "text": "I make better use of the conversation so far and work in fewer steps. This makes your allowance last longer without switching to another model."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.69.6",
     "items": [
       {

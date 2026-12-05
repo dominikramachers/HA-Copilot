@@ -6536,13 +6536,17 @@ function startEdit(group, text, hadFiles, quote = "", pastedIn = []) {
 }
 
 // Nach dem Senden kennt die Oberfläche die Nummern der neuen Fragen noch nicht: vom Server holen (nötig zum Bearbeiten).
-async function stampMessages(chatId) {
+async function stampMessages(chatId, resync = false) {
   try {
     const messages = await api(`api/chats/${encodeURIComponent(chatId)}/messages`);
     if (state.activeId !== chatId) return;
     const mine = messages.filter((m) => m.role === "user");
     const groups = $("thread").querySelectorAll(".msg-group.user-group");
-    if (groups.length !== mine.length) return;
+    if (groups.length !== mine.length) {
+      // Ansicht und Server weichen ab (z. B. nach einem Abbruch): lieber den Stand des Servers zeigen als falsche Nummern zu vergeben
+      if (resync && !state.streaming) renderMessages(messages);
+      return;
+    }
     groups.forEach((g, i) => { g.dataset.id = String(mine[i].id); g.dataset.at = mine[i].created_at; });
   } catch { /* der Stift erscheint nach dem nächsten Laden */ }
 }
@@ -7162,8 +7166,10 @@ function stopAnswer() {
   const run = state.streaming;
   if (!run || run.stopping) return;
   run.stopping = true;
+  run.busy?.set({ stopping: true, waiting: false, streaming: false }); // sofort zeigen, dass es angekommen ist (der Server braucht einen Moment)
   api(`api/chats/${encodeURIComponent(run.chatId)}/stop`, { method: "POST" }).catch(() => {});
-  setTimeout(() => { if (!run.detached) run.controller.abort(); }, 4000); // Notbremse, falls der Server nicht antwortet
+  // Notbremse, falls der Server nicht antwortet: Verbindung kappen und danach den Stand vom Server holen (siehe consume und settleRun)
+  setTimeout(() => { if (!run.detached && state.streaming === run) { run.emergency = true; run.controller.abort(); } }, 8000);
 }
 
 async function consume(response, run, bubble) {
@@ -7195,7 +7201,7 @@ async function consume(response, run, bubble) {
     const waiting = out.actions.some((a) => a.status === "waiting") || cards.size > 0;
     const question = [...cards.values()].some((c) => c.answerDirect); // offene Auswahlfrage: „Wartet auf deine Antwort“
     const current = running.at(-1);
-    run.busy.set({ tool: current?.label || "", kind: current?.kind || "", recap: running.length ? "" : recapOf(out.actions), status: statusText, waiting, question, streaming: !!out.answer && !running.length && !waiting, hasSteps: !!parts.log && !parts.log.hidden, stepsOpen: !!parts.log?.open });
+    run.busy.set({ tool: current?.label || "", kind: current?.kind || "", recap: running.length ? "" : recapOf(out.actions), status: statusText, waiting, question, stopping: !!run.stopping, streaming: !!out.answer && !running.length && !waiting && !run.stopping, hasSteps: !!parts.log && !parts.log.hidden, stepsOpen: !!parts.log?.open });
   };
   let frame = 0;
   const paint = () => {
@@ -7250,6 +7256,13 @@ async function consume(response, run, bubble) {
         out.title = ev.title;
         out.ended = true;
         refreshLimits().catch(() => {});
+      } else if (ev.type === "stopped") {
+        // Abgebrochen: mit Teilantwort bleibt sie stehen; ohne ist die Frage auf dem Server zurückgenommen, sie geht ins Eingabefeld zurück
+        out.stopped = true;
+        out.title = ev.title || null;
+        out.ended = true;
+        if (!ev.kept) out.failure = { message: "", text: ev.text || "", stopped: true };
+        refreshLimits().catch(() => {});
       }
       syncBusy();
     });
@@ -7261,7 +7274,7 @@ async function consume(response, run, bubble) {
   }
   // Strom ohne Abschluss, ohne dass wir ihn selbst beendet haben: Verbindung verloren, der Server macht weiter.
   if (!out.ended && !run.controller.signal.aborted) out.lost = true;
-  if (run.controller.signal.aborted) out.lost = false;
+  if (run.controller.signal.aborted) out.lost = !!run.emergency && !out.ended; // Notbremse: neu anhängen bzw. den Stand des Servers laden
   return out;
 }
 
@@ -7367,7 +7380,7 @@ function makeBusy() {
 
   const started = Date.now();
   const words = [...THINK_WORDS].sort(() => Math.random() - 0.5);
-  const now = { tool: "", kind: "", recap: "", status: "", waiting: false, streaming: false, hasSteps: false, stepsOpen: false };
+  const now = { tool: "", kind: "", recap: "", status: "", waiting: false, streaming: false, stopping: false, hasSteps: false, stepsOpen: false };
   let index = 0;
   let recapShown = "";
   let shown = "";
@@ -7379,8 +7392,8 @@ function makeBusy() {
     el.classList.toggle("paused", now.waiting);
     if (now.recap !== recapShown) { recapShown = now.recap; index = 0; } // Neues Ergebnis: zuerst kurz zeigen, dann wieder Denkwörter
     const cycle = now.recap ? [now.recap, ...words] : words;
-    spark.dataset.art = now.streaming || now.waiting || !now.tool ? "dots" : BUSY_ART[now.kind] || "dots";
-    const label = now.waiting ? (now.question ? tr("Wartet auf deine Antwort") : tr("Wartet auf deine Freigabe")) : (now.tool || now.status || cycle[index % cycle.length]) + (now.recap && !now.tool && !now.status && index % cycle.length === 0 ? "" : " …");
+    spark.dataset.art = now.stopping || now.streaming || now.waiting || !now.tool ? "dots" : BUSY_ART[now.kind] || "dots";
+    const label = now.stopping ? `${tr("Wird abgebrochen")} …` : now.waiting ? (now.question ? tr("Wartet auf deine Antwort") : tr("Wartet auf deine Freigabe")) : (now.tool || now.status || cycle[index % cycle.length]) + (now.recap && !now.tool && !now.status && index % cycle.length === 0 ? "" : " …");
     if (label !== shown) {
       shown = label;
       word.textContent = label;
@@ -7392,7 +7405,7 @@ function makeBusy() {
     toggle.hidden = !now.hasSteps || now.streaming;
     toggle.setAttribute("aria-expanded", String(now.stepsOpen));
     toggle.classList.toggle("open", now.stepsOpen);
-    hint.hidden = now.streaming || now.waiting || seconds < BUSY_SHOW_HINT;
+    hint.hidden = now.streaming || now.waiting || now.stopping || seconds < BUSY_SHOW_HINT;
   };
   const stop = () => { clearInterval(timer); timer = 0; };
   let ticks = 0;
@@ -7813,7 +7826,7 @@ const SEND_ERRORS = {
 async function sendFailure(response) {
   if (response.status === 401) { window.location.assign("login"); return new Error("HTTP 401"); }
   let detail = "";
-  if (response.status === 422) {
+  if (response.status === 422 || response.status === 404) {
     try { const body = await response.json(); if (typeof body.detail === "string") detail = body.detail; } catch { /* kein Text */ }
   }
   return new Error(detail || SEND_ERRORS[response.status] || tr("Fehler {0}", response.status));
@@ -7861,7 +7874,8 @@ async function settleRun(run, bubble, out, view = {}) {
       }
       autosize();
     }
-    thread.append(node("div", "msg error", out.failure.message));
+    if (out.failure.message) thread.append(node("div", "msg error", out.failure.message));
+    else if (out.failure.stopped) toast(tr("Antwort abgebrochen. Deine Nachricht steht wieder im Eingabefeld."));
   }
   // Nur die zuletzt gesendeten Dateien bleiben im Browser-Speicher (zum erneuten Anhängen), nie auf dem Server.
   if (view.sentFiles) {
@@ -7881,7 +7895,7 @@ async function settleRun(run, bubble, out, view = {}) {
   if (out.answer && !document.hidden && chatId !== state.incognitoId) await patchChat({ id: chatId }, { unread: false }).catch(() => {});
   await loadAll().catch(() => {});
   if (state.activeId === chatId) state.shownAt = state.chats.find((c) => c.id === chatId)?.updated_at ?? null;
-  if (state.activeId === chatId) await stampMessages(chatId);
+  if (state.activeId === chatId) await stampMessages(chatId, !out.failure?.message);
   if (out.compacted && state.activeId === chatId) {
     // Trennlinie „ab hier zusammengefasst“ einblenden
     try { renderMessages(await api(`api/chats/${encodeURIComponent(chatId)}/messages`)); } catch { /* bleibt wie es ist */ }

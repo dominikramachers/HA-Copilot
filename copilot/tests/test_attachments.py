@@ -273,9 +273,9 @@ def test_claude_backend_sends_image_as_content_block(tmp_path, monkeypatch):
 
     assert asyncio.run(run()) == "Ein Bild."
     content = written[0]["message"]["content"]
-    assert [b["type"] for b in content] == ["image", "document", "text"]
-    assert content[0]["source"]["data"] == b64(PNG) and content[1]["source"]["media_type"] == "application/pdf"
-    assert MARKER in content[2]["text"] and content[2]["text"].endswith("Was ist das?")
+    assert [b["type"] for b in content] == ["text", "image", "document", "text"]  # Einleitung, Bild und PDF, dann die neue Nachricht
+    assert content[1]["source"]["data"] == b64(PNG) and content[2]["source"]["media_type"] == "application/pdf"
+    assert MARKER in content[3]["text"] and content[3]["text"].endswith("Was ist das?")
     assert not any(MARKER.encode() in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
 
 

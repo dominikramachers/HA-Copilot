@@ -17,6 +17,7 @@ import logging
 import os
 import re
 from collections.abc import AsyncIterator, Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -73,6 +74,17 @@ FAITHFUL_RULES = (
 )
 
 
+# Sparsam mit Werkzeugen (ab 0.70.0): Jede Werkzeugrunde schickt den ganzen bisherigen Verlauf noch einmal an das Modell.
+# Weniger Runden und kleinere Ergebnisse sparen deshalb am meisten.
+EFFICIENCY_RULES = (
+    "Sparsam arbeiten: Rufe voneinander unabhängige Werkzeuge in einem Zug gemeinsam auf (mehrere Aufrufe in einer Antwort), statt eines nach dem anderen. "
+    "Hole nur, was die Aufgabe braucht (gezielt suchen oder filtern, kleine Ausschnitte), und lies nichts noch einmal, was du in dieser Antwort schon gesehen hast. "
+    "Ändere Dateien, Karten und Konfigurationen an der betroffenen Stelle, statt sie ganz neu zu schreiben. "
+    "Schreibe zwischen den Werkzeugaufrufen keine Zwischenberichte; die Antwort kommt am Ende. "
+    "Sparsam heißt nie, Prüfschritte wegzulassen, die für das verlangte Ergebnis nötig sind."
+)
+
+
 TITLE_PROMPT = (
     "Du erzeugst Titel für Chats. Antworte ausschließlich mit einem kurzen Titel für das Gespräch: "
     "2 bis 5 Wörter, höchstens 40 Zeichen, in der Sprache der Nutzernachricht, ohne Anführungszeichen, "
@@ -103,6 +115,8 @@ def compose_system(
     elif web:
         base = base.replace(NO_TOOLS, NO_TOOLS_WEB)
     base += "\n\n" + FAITHFUL_RULES
+    if tools or web:
+        base += " " + EFFICIENCY_RULES
     if note:
         base += "\n\n" + note.strip()
     if personal and personal.strip():
@@ -296,6 +310,58 @@ def build_prompt(history: list[dict], message: str, reserved: int | None = None)
         + "\n\n---\nNeue Nachricht des Nutzers (darauf antworten):\n\n"
         + message
     )
+
+
+BLOCKS_INTRO = (
+    "Das Gespräch folgt als einzelne Nachrichten ([Nutzer] und [Assistent], bei Nutzernachrichten mit Uhrzeit der Ortszeit). "
+    "Die letzte Nachricht des Nutzers ist die neue: Antworte darauf."
+)
+
+
+def message_stamp(value: object) -> str:
+    """Zeitangabe einer Nachricht für den Verlauf („05.12. 14:05“, Ortszeit); leer, wenn sie unbekannt ist."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return ""
+    if not isinstance(value, datetime):
+        return ""
+    if value.tzinfo is None:
+        value = value.astimezone()  # ohne Zeitzone: schon Ortszeit
+    return value.astimezone().strftime("%d.%m. %H:%M")
+
+
+def build_blocks(history: list[dict], message: str, reserved: int | None = None, at: object = None) -> list[str]:
+    """Verlauf und neue Nachricht als einzelne Textblöcke (statt eines langen Textes).
+
+    Jede Nachricht ist ein eigener Block mit gleichem Aufbau, ob sie gerade neu ist oder später im Verlauf steht, und die
+    Uhrzeit hängt an der Nachricht selbst. So beginnt die Anfrage der nächsten Nachricht mit genau denselben Blöcken wie diese:
+    Anthropic berechnet wiederverwendete Anfangsteile (Prompt-Caching) deutlich günstiger und schneller, und der Verbrauch
+    im Abo sinkt. Das gilt, solange der Verlauf nicht gekürzt oder zusammengefasst wird (dann ändert sich der Anfang einmal).
+    """
+    blocks = [BLOCKS_INTRO]
+    if history and history[0]["role"] == "summary":
+        blocks.append("Zusammenfassung des früheren Gesprächs (die älteren Nachrichten wurden dafür ersetzt):\n\n" + history[0]["content"])
+        history = history[1:]
+    used = (len(message) if reserved is None else reserved) + sum(len(b) for b in blocks)
+
+    def block(role: str, content: str, stamp: object) -> str:
+        if role == "user":
+            when = message_stamp(stamp)
+            return f"[Nutzer · {when}]\n{content}" if when else f"[Nutzer]\n{content}"
+        return f"[Assistent]\n{content}"
+
+    older: list[str] = []
+    for item in reversed(history):
+        text = block(item["role"], item["content"], item.get("at"))
+        if used + len(text) > MAX_HISTORY_CHARS:
+            older.append("[… ältere Nachrichten wurden gekürzt …]")
+            break
+        older.append(text)
+        used += len(text)
+    older.reverse()
+    return blocks + older + [block("user", message, at)]
 
 
 class EchoBackend:
@@ -493,6 +559,7 @@ class ClaudeSdkBackend:
         personal_instructions: str | None = None,
         style: str | None = None,
         tasks: TaskState | None = None,
+        at: object = None,
         **_: object,
     ) -> AsyncIterator[str]:
         from claude_agent_sdk import (
@@ -505,7 +572,7 @@ class ClaudeSdkBackend:
             query,
         )
 
-        prompt = build_prompt(history, with_inline_text(message, attachments or []), reserved=len(message))
+        prompt = build_blocks(history, with_inline_text(message, attachments or []), reserved=len(message), at=at or datetime.now())
         got_delta = False
         new_turn = False
         error_code: str | None = None
@@ -514,15 +581,13 @@ class ClaudeSdkBackend:
         searches = SearchTrace(record, next_id) if web and record and next_id else None
         rejected_until: int | None = None  # Limit erreicht: wann es zurückgesetzt wird
         try:
-            if attachments and any(a.kind != "text" for a in attachments):
-                payload = user_message(prompt, attachments)
+            # Immer als Blöcke einer Nachricht (nicht als ein Text), damit der Anfang der nächsten Anfrage gleich bleibt (siehe build_blocks)
+            payload = user_message(prompt, attachments)
 
-                async def one_message():
-                    yield payload
+            async def one_message():
+                yield payload
 
-                request = one_message()
-            else:
-                request = prompt
+            request = one_message()
             guard = StopGuard(tasks, [t.name for t in tools or []]) if tools else None
             options = self._options(effort, model=model, system=compose_system(instructions, note, bool(tools), web, personal_instructions, style), tools=tools, web=web, guard=guard)
             stream = query(prompt=request, options=options)

@@ -30,17 +30,17 @@ OPEN, DONE, SKIPPED = "offen", "erledigt", "nicht umgesetzt"
 TASKS_NOTE = (
     "Aufträge mit mehreren Punkten führst du mit task_list ab: Legst die Person zwei oder mehr Wünsche, Bedingungen oder Änderungen vor, "
     "oder soll etwas Bestehendes verändert werden, legst du zuerst die Liste an (action=set). Jeder genannte Punkt wird ein eigener Eintrag, "
-    "in den Worten der Person, mit einem prüfbaren Kriterium (check), woran man erkennt, dass er erfüllt ist. Streiche oder verschmelze nichts "
-    "und füge nichts hinzu, was nicht verlangt war. Hake einen Punkt erst mit action=done ab, nachdem du das Ergebnis nachgesehen hast (nachgelesen, "
-    "ausgeführt, gezählt); schreibe in evidence, was du geprüft hast. Kannst du einen Punkt nicht wie verlangt umsetzen, sagst du das der Person "
-    "vorher oder berichtest es am Ende und markierst ihn mit action=skip samt Grund; eine Ersatzlösung zählt nicht als erledigt. Du endest erst, "
-    "wenn kein Punkt mehr offen ist. Für einfache Fragen und Einzelaufgaben brauchst du keine Liste."
+    "in den Worten der Person, mit einem prüfbaren Kriterium (check). Streiche oder verschmelze nichts und füge nichts hinzu, was nicht verlangt war. "
+    "Hake Punkte erst ab, nachdem du das Ergebnis nachgesehen hast (nachgelesen, ausgeführt, gezählt), und schreibe in evidence, was du geprüft hast. "
+    "Mehrere Punkte hakst du in einem einzigen Aufruf ab (action=update, updates mit id und status done oder skip), nicht einzeln. "
+    "Kannst du einen Punkt nicht wie verlangt umsetzen, sagst du das der Person vorher oder berichtest es am Ende und markierst ihn mit skip samt Grund; "
+    "eine Ersatzlösung zählt nicht als erledigt. Du endest erst, wenn kein Punkt mehr offen ist. Für einfache Fragen und Einzelaufgaben brauchst du keine Liste."
 )
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["set", "add", "done", "skip", "show"]},
+        "action": {"type": "string", "enum": ["set", "add", "done", "skip", "update", "show"]},
         "items": {
             "type": "array",
             "description": "Für set/add: die Punkte, wie die Person sie verlangt hat.",
@@ -56,6 +56,20 @@ SCHEMA: dict[str, Any] = {
         "id": {"type": "integer", "description": "Für done/skip: Nummer des Punktes."},
         "evidence": {"type": "string", "description": "Für done: was du geprüft hast (kurz, konkret)."},
         "reason": {"type": "string", "description": "Für skip: warum er nicht wie verlangt umgesetzt wurde."},
+        "updates": {
+            "type": "array",
+            "description": "Für update: mehrere Punkte auf einmal abhaken oder überspringen.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "status": {"type": "string", "enum": ["done", "skip"]},
+                    "evidence": {"type": "string", "description": "Bei done: was du geprüft hast."},
+                    "reason": {"type": "string", "description": "Bei skip: Grund."},
+                },
+                "required": ["id", "status"],
+            },
+        },
     },
     "required": ["action"],
 }
@@ -132,7 +146,8 @@ class TaskToolbox:
         return [ToolSpec(
             "task_list",
             "Aufgabenliste für Aufträge mit mehreren Punkten: set/add (Punkte mit Prüfkriterium anlegen), done (Punkt abhaken, mit evidence), "
-            "skip (Punkt begründet als nicht umgesetzt markieren), show. Du darfst erst enden, wenn nichts mehr offen ist.",
+            "skip (Punkt begründet als nicht umgesetzt markieren), update (mehrere Punkte in einem Aufruf abhaken oder überspringen), show. "
+            "Du darfst erst enden, wenn nichts mehr offen ist.",
             SCHEMA,
             self._run,
         )]
@@ -172,23 +187,36 @@ class TaskToolbox:
                 raise ToolError(f"Höchstens {MAX_ITEMS} Punkte; fasse zusammengehörige Punkte nicht zusammen, aber lass Nebensächliches weg.")
             for entry in new:
                 state.items.append({"id": len(state.items) + 1, **entry, "status": OPEN, "note": ""})
-        elif action in ("done", "skip"):
-            ident = args.get("id")
-            item = next((i for i in state.items if i["id"] == ident), None) if isinstance(ident, int) and not isinstance(ident, bool) else None
-            if item is None:
-                raise ToolError("id passt zu keinem Punkt der Liste (action=show zeigt sie).")
-            if action == "done":
-                evidence = _text(args.get("evidence"), NOTE_CHARS)
-                if len(evidence) < 8:
-                    raise ToolError("evidence fehlt: schreibe kurz und konkret, was du geprüft hast (z. B. nachgelesen, ausgeführt, gezählt).")
-                item.update(status=DONE, note=evidence)
+        elif action in ("done", "skip", "update"):
+            if action == "update":
+                raw = args.get("updates")
+                if not isinstance(raw, list) or not raw:
+                    raise ToolError("updates fehlt: gib die Punkte als Liste mit id, status (done oder skip) und evidence bzw. reason an.")
+                changes = [(e.get("status") if isinstance(e, dict) else None, e) for e in raw]
             else:
-                reason = _text(args.get("reason"), NOTE_CHARS)
-                if len(reason) < 5:
-                    raise ToolError("reason fehlt: nenne den Grund, warum der Punkt nicht wie verlangt umgesetzt wurde.")
-                item.update(status=SKIPPED, note=reason)
+                changes = [(action, args)]
+            checked = []  # erst alles prüfen, dann übernehmen: ein Fehler lässt die Liste unverändert
+            for status, entry in changes:
+                ident = entry.get("id") if isinstance(entry, dict) else None
+                item = next((i for i in state.items if i["id"] == ident), None) if isinstance(ident, int) and not isinstance(ident, bool) else None
+                if item is None:
+                    raise ToolError("id passt zu keinem Punkt der Liste (action=show zeigt sie).")
+                if status == "done":
+                    evidence = _text(entry.get("evidence"), NOTE_CHARS)
+                    if len(evidence) < 8:
+                        raise ToolError(f"Punkt {ident}: evidence fehlt: schreibe kurz und konkret, was du geprüft hast (z. B. nachgelesen, ausgeführt, gezählt).")
+                    checked.append((item, DONE, evidence))
+                elif status == "skip":
+                    reason = _text(entry.get("reason"), NOTE_CHARS)
+                    if len(reason) < 5:
+                        raise ToolError(f"Punkt {ident}: reason fehlt: nenne den Grund, warum der Punkt nicht wie verlangt umgesetzt wurde.")
+                    checked.append((item, SKIPPED, reason))
+                else:
+                    raise ToolError(f"Punkt {ident}: status muss done oder skip sein.")
+            for item, status, note in checked:
+                item.update(status=status, note=note)
         elif action != "show":
-            raise ToolError("action muss set, add, done, skip oder show sein.")
+            raise ToolError("action muss set, add, done, skip, update oder show sein.")
         if action != "show" or state.items:
             self._event()
         if not state.items:

@@ -162,6 +162,7 @@ class Settings:
     image_model_google: str = IMAGE_MODEL_GOOGLE
     image_provider: str = "auto"  # auto = die KI wählt je Bild; openai oder google = immer dieser Anbieter
     image_limit_month: int = 30  # Bilder von OpenAI/Google im Monat für alle Personen zusammen, danach fragt der Chat vor jedem weiteren nach (0 = kein Limit)
+    image_keep_days: int = 30  # so lange bleiben Bilder in Chats (erzeugte und angehängte) erhalten, danach verschwinden sie aus dem Chat (1 bis 365)
     # Sprache (Sprechen per Knopf): Spracherkennung über OpenAI (openai_api_key) oder die Assist-Pipeline von Home Assistant
     voice_access_default: str = "off"  # wer mit der KI sprechen darf (on | off), pro Benutzer überschreibbar (voice_access)
     voice_openai_key_expires: date | None = None
@@ -507,7 +508,7 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         raise ConfigError("chat.openai_limit_month muss eine Zahl von 0 bis 100000 sein (Tausend Token, 0 = kein Limit)") from None
     if not 0 <= openai_limit_month <= 100000:
         raise ConfigError("chat.openai_limit_month muss eine Zahl von 0 bis 100000 sein (Tausend Token, 0 = kein Limit)")
-    images = _group(raw, "images", "openai_api_key, google_api_key, openai_key_expires, google_key_expires, provider, limit_month")
+    images = _group(raw, "images", "openai_api_key, google_api_key, openai_key_expires, google_key_expires, provider, limit_month, keep_days")
     sharing = str(chat.get("sharing") or "instance").strip().lower()
     if sharing not in SHARING_MODES:
         raise ConfigError("chat.sharing muss off, instance oder public sein")
@@ -532,6 +533,12 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         raise ConfigError("images.limit_month muss eine Zahl von 0 bis 10000 sein (0 = kein Limit)") from None
     if not 0 <= image_limit_month <= 10000:
         raise ConfigError("images.limit_month muss eine Zahl von 0 bis 10000 sein (0 = kein Limit)")
+    try:
+        image_keep_days = int(images.get("keep_days", 30))
+    except (TypeError, ValueError):
+        raise ConfigError("images.keep_days muss eine Zahl von 1 bis 365 sein (Tage)") from None
+    if not 1 <= image_keep_days <= 365:
+        raise ConfigError("images.keep_days muss eine Zahl von 1 bis 365 sein (Tage)")
     voice = _group(raw, "voice", "access_default, browser_stt, output, openai_voice, instructions, chat_days, openai_api_key, openai_key_expires")
     voice_access_default = str(voice.get("access_default") or "off").strip().lower()
     if voice_access_default not in VOICE_ACCESS_LEVELS:
@@ -684,6 +691,7 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         google_api_key=str(images.get("google_api_key") or "").strip(),
         image_provider=image_provider,
         image_limit_month=image_limit_month,
+        image_keep_days=image_keep_days,
         voice_access_default=voice_access_default,
         servers_enabled=servers_enabled,
         server_access_default=server_access_default,

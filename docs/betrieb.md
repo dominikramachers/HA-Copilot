@@ -90,6 +90,8 @@ Nimm dir etwa eine halbe Stunde. Die Oberfläche ist dazwischen kurz nicht errei
 - Hinweise zur Konfiguration (z. B. nicht auflösbare `ha_user`),
 - die vorhandenen Schnappschüsse.
 
+Im laufenden Betrieb steht seit 0.70.0 je Claude-Antwort eine Zeile „Claude-Verbrauch …“ mit den Token „neu“, „Cache gelesen“ und „Cache geschrieben“ (zum Prüfen, ob die Wiederverwendung des Verlaufs greift, siehe [Dokumentation](../copilot/DOCS.md#so-arbeitet-die-ki)).
+
 Zugangsdaten werden nie ins Protokoll geschrieben.
 
 ## Ablaufdaten nicht vergessen

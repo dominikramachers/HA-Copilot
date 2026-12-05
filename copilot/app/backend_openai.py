@@ -31,6 +31,7 @@ from .backend import (
     BackendError,
     clean_title,
     compose_system,
+    message_stamp,
 )
 from .ha_tools import ToolError, ToolResult, ToolSpec
 from .taskcheck import TaskState
@@ -307,11 +308,14 @@ class OpenAIBackend:
         style: str | None = None,
         on_usage: Callable[[int], None] | None = None,
         tasks: TaskState | None = None,
+        at: object = None,
         **_: object,
     ) -> AsyncIterator[str]:
         model = model or self._model
         system = compose_system(instructions, note, bool(tools), web, personal_instructions, style).replace("WebSearch", "web_search")
         prompt = with_inline_text(message, attachments or [])
+        if when := message_stamp(at):
+            prompt += f"\n\n(Uhrzeit jetzt: {when} Uhr)"  # steht nicht in der Systemanweisung, damit diese gleich bleibt (Prompt-Caching)
         items = history_items(history, len(message))
         items.append({"role": "user", "content": user_content(prompt, attachments or [])})
         by_name = {t.name: t for t in tools or []}

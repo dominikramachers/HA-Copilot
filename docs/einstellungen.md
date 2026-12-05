@@ -76,6 +76,7 @@ In der Konfigurationsdatei: `images:` mit den Feldern darunter.
 | `images.google_key_expires` | Text | leer | **Google-Schlüssel läuft ab am.** Datum (JJJJ-MM-TT) für die Erinnerung in der App. Bei aistudio.google.com unter „API keys“ bzw. in der Google Cloud Console steht, ob und wann der Schlüssel abläuft; 30 Tage vorher erscheint ein Hinweis im Chat. |
 | `images.provider` | `auto` \| `openai` \| `google` | `auto` | **Bildanbieter.** auto (Standard): Die KI wählt je Bild, Google für Entwürfe und Änderungen (günstiger), OpenAI für Bilder mit Schrift oder höchster Qualität. openai oder google: immer dieser Anbieter. Ist nur ein Schlüssel eingetragen, wird dieser genommen. |
 | `images.limit_month` | Zahl 0 bis 10000 | `30` | **Bilder im Monat, alle zusammen.** Wie viele Bilder von OpenAI oder Google alle Personen zusammen im Monat erzeugen dürfen (Standard 30, 0 = kein Limit). Darüber fragt der Chat vor jedem weiteren Bild nach (Zulassen oder Ablehnen). SVG-Zeichnungen der KI zählen nicht, sie kosten nichts. |
+| `images.keep_days` | Zahl 1 bis 365 | `30` | **Bilder in Chats aufbewahren (Tage).** So lange bleiben Bilder in den Chats sichtbar und für die KI erreichbar, erzeugte wie angehängte (Standard 30, 1 bis 365). Danach werden sie gelöscht und der Chat zeigt an Stelle des Bildes einen Hinweis. Andere Dateien (Word, Excel, PDF …) bleiben unverändert 14 Tage. Eine größere Zahl verlängert auch schon vorhandene Bilder; der Speicher je Person ist weiterhin begrenzt. |
 
 ## Sprechen mit der KI (`voice`)
 
