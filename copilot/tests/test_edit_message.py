@@ -105,3 +105,18 @@ def test_edit_clears_a_summary_that_reaches_into_the_removed_part(store):
         assert store.get_summary("adm01", chat_id) == (None, None)
 
     asyncio.run(scenario())
+
+
+def test_unknown_message_and_unknown_chat_have_different_errors(store):
+    """Nach einem Abbruch kann die Ansicht eine Nachricht kennen, die der Server zurückgenommen hat: das ist nicht „Chat existiert nicht mehr“."""
+    async def scenario():
+        app = make(store, SlowBackend(pieces=("A",), pause=0))
+        chat_id = await new_chat(app)
+        await send(app, chat_id, "eins")
+        gone = await send(app, chat_id, "neu", edit_message_id=999999)
+        assert gone["status"] == 404 and "Nachricht" in jget(gone)["detail"]
+        assert contents(await messages(app, chat_id)) == [("user", "eins"), ("assistant", "A")]  # nichts verloren
+        nochat = await send(app, "0" * 32, "x")
+        assert nochat["status"] == 404 and "Chat" in jget(nochat)["detail"]
+
+    asyncio.run(scenario())

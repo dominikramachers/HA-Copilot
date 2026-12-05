@@ -1634,5 +1634,7 @@
  "Anfrage": "Request",
  "{0} Sek.": "{0} sec.",
  "{0} Min. {1} Sek.": "{0} min. {1} sec.",
- "Einzelheiten anzeigen": "Show details"
+ "Einzelheiten anzeigen": "Show details",
+ "Wird abgebrochen": "Stopping",
+ "Antwort abgebrochen. Deine Nachricht steht wieder im Eingabefeld.": "Reply stopped. Your message is back in the input box."
 }

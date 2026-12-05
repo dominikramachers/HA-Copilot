@@ -201,7 +201,7 @@ def test_stop_keeps_the_partial_answer(store):
         await asyncio.sleep(0.1)  # erstes Stück ist da
         assert (await asgi(app, "POST", f"/api/chats/{chat_id}/stop"))["status"] == 204
         out = await asyncio.wait_for(post, 5)
-        assert sse(out)[-1] == {"type": "done", "title": "Lang"}
+        assert sse(out)[-1] == {"type": "stopped", "kept": True, "text": "", "title": "Lang"}  # Teilantwort bleibt
         assert [(m["role"], m["content"]) for m in await messages(app, chat_id)] == [
             ("user", "Lang"), ("assistant", "Anfang "),
         ]
@@ -218,9 +218,77 @@ def test_stop_before_any_text_withdraws_the_question(store):
         await until(lambda: _stored(app, chat_id, 1))
         await asgi(app, "POST", f"/api/chats/{chat_id}/stop")
         out = await asyncio.wait_for(post, 5)
-        assert sse(out)[-1]["type"] == "error" or sse(out)[-1]["type"] == "done"
+        # Ohne Teilantwort ist die Frage zurückgenommen; der Text kommt mit, damit die Oberfläche ihn ins Eingabefeld legt
+        assert sse(out)[-1] == {"type": "stopped", "kept": False, "text": "Hallo", "title": None}
         assert await messages(app, chat_id) == []
         assert (await chat_info(app, chat_id))["title"] == "Neuer Chat"
+
+    asyncio.run(scenario())
+
+
+def test_stop_while_attachments_are_still_processed(store, monkeypatch):
+    """Stopp, bevor die Antwort überhaupt gestartet ist (Anhänge werden noch abgelegt): wirkt trotzdem, die KI wird nie gefragt."""
+    import time
+    from app import attachments
+
+    def slow_persist(*_a, **_k):
+        time.sleep(0.5)
+        return [], []
+
+    monkeypatch.setattr(attachments, "persist", slow_persist)
+
+    async def scenario():
+        backend = SlowBackend(pieces=("Antwort",))
+        app = make(store, backend)
+        chat_id = await new_chat(app)
+        body = {"content": "Mit Anhang", "files": [{"name": "notiz.txt", "data": "SGFsbG8gV2VsdA=="}]}
+        post = asyncio.create_task(asgi(app, "POST", f"/api/chats/{chat_id}/send", body))
+        await until(lambda: _stored(app, chat_id, 1))
+        started = time.monotonic()
+        assert (await asgi(app, "POST", f"/api/chats/{chat_id}/stop"))["status"] == 204
+        out = await asyncio.wait_for(post, 5)
+        assert sse(out)[-1] == {"type": "stopped", "kept": False, "text": "Mit Anhang", "title": None}
+        assert backend.calls == []
+        assert await messages(app, chat_id) == []
+        assert time.monotonic() - started < 2
+        assert (await chat_info(app, chat_id))["running"] is False
+
+    asyncio.run(scenario())
+
+
+class SlowCloseBackend(SlowBackend):
+    """Wie das Claude-Programm: Das Beenden dauert nach dem Abbruch noch einige Sekunden."""
+
+    closed = False
+
+    async def stream(self, history, message, effort, **kwargs):
+        try:
+            async for piece in super().stream(history, message, effort, **kwargs):
+                yield piece
+        finally:
+            await asyncio.sleep(1.5)
+            SlowCloseBackend.closed = True
+
+
+def test_stop_does_not_wait_for_the_slow_shutdown_of_the_backend(store):
+    import time
+
+    async def scenario():
+        SlowCloseBackend.closed = False
+        app = make(store, SlowCloseBackend(pieces=("Anfang ", "Rest"), hold=True))
+        chat_id = await new_chat(app)
+        post = asyncio.create_task(asgi(app, "POST", f"/api/chats/{chat_id}/send", {"content": "Lang"}))
+        await until(lambda: _stored(app, chat_id, 1))
+        await asyncio.sleep(0.1)
+        started = time.monotonic()
+        await asgi(app, "POST", f"/api/chats/{chat_id}/stop")
+        out = await asyncio.wait_for(post, 5)
+        assert time.monotonic() - started < 1.0  # nicht die 1,5 s des Beendens
+        assert sse(out)[-1]["type"] == "stopped"
+        assert [m["content"] for m in await messages(app, chat_id)] == ["Lang", "Anfang "]
+        assert not SlowCloseBackend.closed
+        await asyncio.sleep(1.8)  # das Beenden läuft im Hintergrund zu Ende
+        assert SlowCloseBackend.closed
 
     asyncio.run(scenario())
 

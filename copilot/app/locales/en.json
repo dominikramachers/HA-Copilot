@@ -906,5 +906,7 @@
  "_Nicht abgeschlossen laut Aufgabenliste: {items}_": "_Not finished according to the task list: {items}_",
  "Aufgabenliste: {done} von {total} erledigt": "Task list: {done} of {total} done",
  "Vorgehen nachlesen: {topic}": "Read best practice: {topic}",
- "Übersicht": "Overview"
+ "Übersicht": "Overview",
+ "Dieser Chat existiert nicht mehr.": "This chat no longer exists.",
+ "Diese Nachricht gibt es nicht mehr. Die Ansicht wird aufgefrischt.": "This message no longer exists. The view is being refreshed."
 }

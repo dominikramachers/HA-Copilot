@@ -277,15 +277,20 @@ def history_content(message: dict, kept: bool = False) -> str:
     return _inline_blocks([(m["name"], m["text"]) for m in pasted], message["content"]) + note_for_history(rest, kept)
 
 
-def user_message(prompt: str, attachments: list[Attachment]) -> dict:
-    """Eine Nutzernachricht mit Bildern und PDFs als Inhaltsblöcke für den Claude Agent SDK."""
-    blocks: list[dict] = []
-    for att in attachments:
+def user_message(prompt: str | list[str], attachments: list[Attachment] | None = None) -> dict:
+    """Eine Nutzernachricht als Inhaltsblöcke für den Claude Agent SDK.
+
+    ``prompt`` ist ein Text oder eine Liste von Textblöcken (Verlauf, dann die neue Nachricht als letzter Block). Bilder und
+    PDFs stehen direkt vor dem letzten Block.
+    """
+    texts = [prompt] if isinstance(prompt, str) else list(prompt)
+    blocks: list[dict] = [{"type": "text", "text": t} for t in texts[:-1]]
+    for att in attachments or []:
         if att.kind == "text":
             continue
         source = {"type": "base64", "media_type": att.media_type, "data": base64.b64encode(att.data).decode("ascii")}
         blocks.append({"type": "image" if att.kind == "image" else "document", "source": source})
-    blocks.append({"type": "text", "text": prompt})
+    blocks.append({"type": "text", "text": texts[-1]})
     return {
         "type": "user",
         "message": {"role": "user", "content": blocks},

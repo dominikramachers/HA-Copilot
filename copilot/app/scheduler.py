@@ -349,6 +349,7 @@ class Scheduler:
             specs = self._specs(row, profile, run, chat_id, extra, servers=servers)
             if specs:
                 extra["tools"] = specs
+            extra["at"] = datetime.now()
             try:
                 async with asyncio.timeout(RUN_TIMEOUT):
                     live = self.backend.stream([], row["prompt"], self.settings.default_effort, **extra)

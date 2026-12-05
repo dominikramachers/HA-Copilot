@@ -76,6 +76,7 @@ GROUPED = {
     "google_api_key": ("images", "google_api_key"),
     "image_provider": ("images", "provider"),
     "image_limit_month": ("images", "limit_month"),
+    "image_keep_days": ("images", "keep_days"),
 }
 # Seit 0.54.0 stehen auch die früheren Einzeloptionen in Gruppen (users, chat, domain, look, global)
 for _group_name, _keys in _config.MOVED.items():

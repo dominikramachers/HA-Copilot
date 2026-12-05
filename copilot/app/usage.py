@@ -64,6 +64,12 @@ def report_claude(result) -> None:
     if models:
         for name, info in models.items():
             info = info or {}
+            # Zum Prüfen des Prompt-Cachings: „neu“ = voll berechnet, „Cache gelesen“ = günstig wiederverwendet, „Cache geschrieben“ = neu abgelegt
+            log.info(
+                "Claude-Verbrauch %s: neu %d, Cache gelesen %d, Cache geschrieben %d, Ausgabe %d",
+                name, int(info.get("inputTokens") or 0), int(info.get("cacheReadInputTokens") or 0),
+                int(info.get("cacheCreationInputTokens") or 0), int(info.get("outputTokens") or 0),
+            )
             report(
                 "claude", str(name),
                 int(info.get("inputTokens") or 0) + int(info.get("cacheReadInputTokens") or 0) + int(info.get("cacheCreationInputTokens") or 0),

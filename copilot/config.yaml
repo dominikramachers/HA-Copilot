@@ -1,5 +1,5 @@
 name: HA Copilot
-version: "0.69.6"
+version: "0.70.0"
 slug: copilot
 url: https://github.com/dominikramachers/HA-Copilot
 description: Privater KI-Chat in Home Assistant mit getrennten Chats pro Profil
@@ -70,6 +70,7 @@ options:
     google_key_expires: ""
     provider: auto
     limit_month: 30
+    keep_days: 30
   voice:
     access_default: "off"
     browser_stt: true
@@ -152,6 +153,7 @@ schema:
     google_key_expires: str?
     provider: list(auto|openai|google)?
     limit_month: int(0,10000)?
+    keep_days: int(1,365)?
   voice:
     access_default: list(on|off)?
     browser_stt: bool?

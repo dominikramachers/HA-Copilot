@@ -798,7 +798,9 @@ class ContextToolbox:
         """Hinweis für die Systemanweisung: wer spricht, Datum, Rechte, Gedächtnis und Projektkontext."""
         now = (now or datetime.now()).astimezone()
         day = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")[now.weekday()]
-        lines = [f"Du sprichst gerade mit {self.label}. Heute ist {day}, {now:%d.%m.%Y}, {now:%H:%M} Uhr ({now.tzname()})."]
+        # Ohne Uhrzeit: Sie steht an jeder Nachricht des Nutzers. Eine Minutenangabe hier würde die Systemanweisung jede Minute ändern
+        # und damit verhindern, dass Anthropic sie zwischen zwei Nachrichten wiederverwendet (Prompt-Caching).
+        lines = [f"Du sprichst gerade mit {self.label}. Heute ist {day}, {now:%d.%m.%Y} (Zeitzone {now.tzname()}); die Uhrzeit steht an jeder Nachricht des Nutzers."]
         if len(household) > 1:
             lines.append("Personen in diesem Haushalt: " + ", ".join(household) + ".")
         if has_ha_tools:
