@@ -688,11 +688,17 @@ class Run:
         self._tick = asyncio.Event()
 
     def push(self, event: dict) -> None:
+        if event["type"] == "tool" and "at" not in event:
+            # Stelle im Antworttext, an der der Schritt begann (bleibt bei späteren Statuswechseln gleich): So zeigt die Oberfläche
+            # Text und Schritte abwechselnd, wie sie entstanden sind („Zwischenstände“, ab 0.70.1).
+            known = self.actions.get(event["id"])
+            event["at"] = known["at"] if known and "at" in known else self.text_offset()
         self.events.append(event)
         if event["type"] == "delta":
             self.parts.append(event["text"])
         elif event["type"] == "tool":
             self.actions[event["id"]] = {k: event.get(k, "") for k in ("label", "kind", "status", "note")}
+            self.actions[event["id"]]["at"] = event["at"]
             if event.get("file"):
                 self.actions[event["id"]]["file"] = event["file"]
             if event.get("artifact"):
@@ -707,7 +713,6 @@ class Run:
                 self.actions[event["id"]]["context"] = event["context"]  # Notiz im Projektkontext: die Oberfläche zeigt eine Karte
             if event.get("question"):
                 self.actions[event["id"]]["question"] = event["question"]  # beantwortete Rückfrage: der Block im Antworttext
-                self.actions[event["id"]]["at"] = event.get("at", 0)
             if event.get("own"):
                 self.actions[event["id"]]["own"] = True  # nur eigene Notizen der KI gelesen: zählt nicht als Fremdinhalt
         self.wake()

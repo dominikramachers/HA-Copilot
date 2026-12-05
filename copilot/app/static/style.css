@@ -2285,3 +2285,7 @@ button.srv-plan-name:focus-visible { outline: 2px solid var(--accent); outline-o
 .sheet-panel.srv-au::-webkit-scrollbar-track { background: transparent; }
 .sheet-panel.srv-au::-webkit-scrollbar-thumb { border-radius: 4px; background: color-mix(in srgb, var(--text) 26%, transparent); }
 .sheet-panel.srv-au::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 42%, transparent); }
+
+/* Zwischenstände (ab 0.70.1): Schrittzeilen stehen zwischen den Textabschnitten der Antwort */
+.act-text > .act-log { margin: 8px 0; }
+.act-text > .act-log:first-child { margin-top: 0; }

@@ -21,6 +21,16 @@
           "title": "Choose all updates at once",
           "text": "In the list of updates you can now select all packages of a group with one tick. The group stays open while you do it."
         }
+      },
+      {
+        "de": {
+          "title": "Ich melde mich zwischendurch",
+          "text": "Bei größeren Aufgaben sage ich dir jetzt kurz, was schon fertig ist und was ich als Nächstes mache. So musst du nicht bis zum Schluss warten."
+        },
+        "en": {
+          "title": "I check in along the way",
+          "text": "On bigger tasks I now tell you briefly what is already done and what I do next. So you do not have to wait until the very end."
+        }
       }
     ]
   },
