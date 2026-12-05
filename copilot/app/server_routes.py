@@ -43,6 +43,10 @@ class AutoUpdatePackageBody(BaseModel):
     once: bool = False  # nur beim nächsten Lauf (sonst dauerhaft)
 
 
+class AutoUpdatePackagesBody(BaseModel):
+    packages: list[AutoUpdatePackageBody] = Field(min_length=1, max_length=500)  # „Alle auswählen“: je Paket eine Entscheidung
+
+
 class AutoUpdateSkipBody(BaseModel):
     skip: bool = True
 
@@ -238,6 +242,14 @@ def register_server_routes(
     def autoupdate_package(server_id: str, body: AutoUpdatePackageBody, profile: Profile = Depends(current_profile)) -> dict:
         try:
             return hub.autoupdate.set_package(server_id, body.package, body.decision, body.once, actor(profile))
+        except ServerError as exc:
+            raise fail(exc) from None
+
+    @app.post("/api/servers/{server_id}/autoupdate/packages", dependencies=[Depends(write_guard)])
+    def autoupdate_packages(server_id: str, body: AutoUpdatePackagesBody, profile: Profile = Depends(current_profile)) -> dict:
+        """„Alle auswählen“: mehrere Pakete in einem Zug (je Paket include, exclude oder clear)."""
+        try:
+            return hub.autoupdate.set_packages(server_id, [p.model_dump() for p in body.packages], actor(profile))
         except ServerError as exc:
             raise fail(exc) from None
 

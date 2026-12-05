@@ -1636,5 +1636,11 @@
  "{0} Min. {1} Sek.": "{0} min. {1} sec.",
  "Einzelheiten anzeigen": "Show details",
  "Wird abgebrochen": "Stopping",
- "Antwort abgebrochen. Deine Nachricht steht wieder im Eingabefeld.": "Reply stopped. Your message is back in the input box."
+ "Antwort abgebrochen. Deine Nachricht steht wieder im Eingabefeld.": "Reply stopped. Your message is back in the input box.",
+ "Alle auswählen": "Select all",
+ "{0} von {1} ausgewählt": "{0} of {1} selected",
+ "Fortschritt der Aktualisierung": "Update progress",
+ "Schritt {0} von {1}": "Step {0} of {1}",
+ "1 Paket": "1 package",
+ "{0} Pakete": "{0} packages"
 }

@@ -43,6 +43,7 @@ MAX_PACKAGES = 300
 CANDIDATES_TIMEOUT = 150  # der Agent prüft je Paket per Trockenlauf (bis etwa 70 s)
 RUNS_KEPT = 30
 SETTLE_SECONDS = 20  # nach dem Einspielen kurz warten, bis Dienste neu gestartet sind, bevor verglichen wird
+MAX_BULK = 500  # so viele Pakete auf einmal bei „Alle auswählen“
 _PACKAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._:\-]{0,99}$")
 _FAILED_UNIT = re.compile(r"^\s*[●*×]?\s*([A-Za-z0-9:_.@\\-]+\.(?:service|socket|mount|automount|swap|timer|target|path|scope|slice))\b", re.M)
 
@@ -531,6 +532,28 @@ class AutoUpdate:
         self._log(row, tr("Automatische Aktualisierung: {package}", package=package), actor, "ok", f"{decision}{' (nur diesmal)' if once else ''}")
         return self.view(row["id"])
 
+    def set_packages(self, ref: str, entries: list[dict[str, Any]], actor: str) -> dict[str, Any]:
+        """Mehrere Pakete auf einmal (Alle auswählen): wie ``set_package``, aber Pakete, die sich nicht einspielen lassen, werden übergangen statt abzulehnen."""
+        row = self._row(ref)
+        result = self.evaluated(row["id"])
+        known = {i["name"]: i for i in (result or {"items": []})["items"]}
+        done = skipped = 0
+        for entry in entries[:MAX_BULK]:
+            package, decision, once = str(entry.get("package") or ""), entry.get("decision"), bool(entry.get("once"))
+            if not _PACKAGE.match(package) or decision not in ("include", "exclude", "clear"):
+                raise ServerError(tr("Das ist kein gültiger Paketname.") if not _PACKAGE.match(package) else tr("Die Entscheidung muss include, exclude oder clear sein."))
+            if decision == "clear":
+                self.repo.clear_override(row["id"], package)
+            else:
+                item = known.get(package)
+                if decision == "include" and item is not None and not item["can_include"]:
+                    skipped += 1
+                    continue
+                self.repo.set_override(row["id"], package, decision, once)
+            done += 1
+        self._log(row, tr("Automatische Aktualisierung: {n} Pakete", n=done), actor, "ok", tr("{n} übergangen", n=skipped) if skipped else "")
+        return self.view(row["id"])
+
     def set_skip(self, ref: str, skip: bool, actor: str) -> dict[str, Any]:
         row = self._row(ref)
         eff = self.effective(row["id"])
@@ -571,7 +594,7 @@ class AutoUpdate:
             raise ServerError(tr("Auf diesem Server läuft gerade eine automatische Aktualisierung."), 409)
         self._errors.pop(sid, None)
         self._quiet_retry.pop(sid, None)
-        self._running[sid] = {"phase": "check", "since": _now()}
+        self._running[sid] = {"phase": "check", "since": _now(), "kind": "check", "total": 0}
         self._spawn(self.refresh(sid, actor, report_errors=True))
         return {"started": True}
 
@@ -587,7 +610,7 @@ class AutoUpdate:
         if self._lock(sid).locked():
             raise ServerError(tr("Auf diesem Server läuft gerade eine automatische Aktualisierung."), 409)
         async with self._lock(sid):
-            self._running[sid] = {"phase": "check", "since": self._running.get(sid, {}).get("since") or _now()}
+            self._running[sid] = {"phase": "check", "since": self._running.get(sid, {}).get("since") or _now(), "kind": "check", "total": 0}
             try:
                 report = await self._fetch(row, refresh_lists=True)
                 self._store_report(sid, report, actor)
@@ -618,7 +641,7 @@ class AutoUpdate:
         if self._lock(sid).locked() or sid in self._running:
             raise ServerError(tr("Auf diesem Server läuft gerade eine automatische Aktualisierung."), 409)
         self._errors.pop(sid, None)
-        self._running[sid] = {"phase": "start", "since": _now()}
+        self._running[sid] = {"phase": "start", "since": _now(), "kind": "install", "total": 0}
         self._spawn(self._guarded(row, actor, trigger))
         return {"started": True}
 
@@ -650,8 +673,13 @@ class AutoUpdate:
         finally:
             self._running.pop(sid, None)
 
-    def _phase(self, server_id: str, phase: str) -> None:
-        self._running[server_id] = {"phase": phase, "since": self._running.get(server_id, {}).get("since") or _now()}
+    def _phase(self, server_id: str, phase: str, total: int | None = None) -> None:
+        """Den Schritt eines Laufs merken; ``kind`` (Lauf oder nur Prüfung) und die Zahl der Pakete bleiben erhalten (Fortschrittsbalken)."""
+        old = self._running.get(server_id) or {}
+        self._running[server_id] = {
+            "phase": phase, "since": old.get("since") or _now(), "kind": old.get("kind") or "install",
+            "total": old.get("total", 0) if total is None else total,
+        }
 
     async def run(self, row: dict[str, Any], actor: str, trigger: str) -> dict[str, Any]:
         """Ein Lauf: Paketlisten erneuern, prüfen, die vorgesehenen Pakete einspielen, Dienste vorher/nachher vergleichen, protokollieren."""
@@ -680,7 +708,7 @@ class AutoUpdate:
             else:
                 before = failed_units(await self._safe_call(sid, "services_failed"))
                 names = [i["name"] for i in chosen]
-                self._phase(sid, "prepare")
+                self._phase(sid, "prepare", len(names))
                 plan = await self.hub.prepare(sid, "package", {"action": "upgrade", "packages": names, "auto": True})
                 command = plan["command"]
                 if plan["class"] != 1:
@@ -789,7 +817,7 @@ class AutoUpdate:
                         if self.on_result is not None:
                             await self.on_result(row, self.repo.runs(sid, 1)[0])
                         continue
-                    self._running[sid] = {"phase": "start", "since": _now()}
+                    self._running[sid] = {"phase": "start", "since": _now(), "kind": "install", "total": 0}
                     self._spawn(self._guarded(row, "", "schedule"))
                 continue
             # Prüfung auffrischen, damit „Nächster Lauf“ in der Oberfläche aktuell ist

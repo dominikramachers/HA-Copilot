@@ -737,7 +737,7 @@ const SRV_AU_STATUS = () => ({
   skipped: [tr("Übersprungen"), ""], running: [tr("Läuft"), ""],
 });
 
-const srvAu = { id: "", body: null, data: null, timer: 0, busy: false, error: "", armed: 0 };
+const srvAu = { id: "", body: null, data: null, timer: 0, busy: false, error: "", armed: 0, open: {} };  // open: aufgeklappte Gruppen der Vorschau (überlebt das Neuzeichnen)
 
 function srvAuWhen(iso) {
   // „2026-11-27T03:30“ ist die Ortszeit des Hubs: nicht in die Zeitzone des Browsers umrechnen
@@ -752,6 +752,7 @@ function srvAuWhen(iso) {
 async function srvAuOpen(s) {
   srvAu.id = s.id;
   srvAu.data = null;
+  srvAu.open = {};
   srvAu.busy = false;
   srvAu.error = "";
   const closed = openSheet({
@@ -768,7 +769,7 @@ async function srvAuOpen(s) {
 
 function srvAuPoll() {
   clearTimeout(srvAu.timer);
-  if (srvAu.body && srvAu.data?.running) srvAu.timer = setTimeout(srvAuLoad, 3000);
+  if (srvAu.body && srvAu.data?.running) srvAu.timer = setTimeout(srvAuLoad, 2000);
 }
 
 async function srvAuLoad() {
@@ -806,13 +807,25 @@ async function srvAuAct(path, method, body, done) {
   srvAuPoll();
 }
 
-function srvAuToggle(item) {
+// Was ein Klick auf das Kästchen eines Pakets bedeutet (an ↔ aus, „Dauerhaft“-Entscheidungen werden dabei zurückgenommen)
+function srvAuDecision(item) {
   const on = item.status === "include";
   const once = item.override ? item.override.startsWith("once_") : true; // Vorgabe: nur beim nächsten Lauf
   let decision;
   if (on) decision = item.override && item.override.endsWith("include") ? "clear" : "exclude";
   else decision = item.status === "user_excluded" ? "clear" : "include";
-  srvAuAct("/package", "POST", { package: item.name, decision, once: decision === "clear" ? false : once });
+  return { package: item.name, decision, once: decision === "clear" ? false : once };
+}
+
+function srvAuToggle(item) {
+  srvAuAct("/package", "POST", srvAuDecision(item));
+}
+
+// „Alle auswählen“ einer Gruppe: sind schon alle dabei, nimmt das Kästchen alle heraus; sonst kommen die fehlenden dazu.
+function srvAuToggleAll(items) {
+  const allOn = items.every((i) => i.status === "include");
+  const picked = allOn ? items : items.filter((i) => i.status !== "include");
+  if (picked.length) srvAuAct("/packages", "POST", { packages: picked.map(srvAuDecision) });
 }
 
 function srvAuSwitch(checked, label, disabled, run) {
@@ -878,14 +891,71 @@ function srvAuRow(item, d) {
 function srvAuGroup(title, note, items, d, open) {
   if (!items.length) return null;
   const box = node("details", "srv-au-group");
-  box.open = open;
+  box.open = title in srvAu.open ? srvAu.open[title] : open;
+  box.addEventListener("toggle", () => { srvAu.open[title] = box.open; });
   const head = node("summary", "srv-au-ghead");
   head.append(node("span", "", title), node("span", "srv-count", String(items.length)));
   box.append(head);
   if (note) box.append(node("p", "srv-au-gnote", note));
+  // Nur Pakete, die sich automatisch einspielen lassen (oder schon dabei sind), zählen für „Alle auswählen“
+  const pickable = items.filter((i) => i.can_include || i.status === "include");
+  if (pickable.length > 1) {
+    const locked = srvAu.busy || !!d.running || !d.can_change;
+    const on = pickable.filter((i) => i.status === "include").length;
+    const label = node("label", "srv-au-all");
+    const all = srvAuCheck(on === pickable.length, tr("Alle auswählen"), locked, () => srvAuToggleAll(pickable));
+    all.indeterminate = on > 0 && on < pickable.length;
+    label.append(all, node("span", "", tr("Alle auswählen")), node("span", "srv-hint", tr("{0} von {1} ausgewählt", on, pickable.length)));
+    box.append(label);
+  }
   const list = node("ul", "srv-au-list");
   for (const item of items) list.append(srvAuRow(item, d));
   box.append(list);
+  return box;
+}
+
+// Fortschritt eines Laufs: die Schritte Prüfen → Vorbereiten → Installieren → Kontrollieren. Der Agent spielt alle Pakete in einem
+// Zug ein und meldet dazwischen nichts, deshalb gibt es keine Prozentzahl je Paket: Beim Installieren läuft der Balken weiter,
+// dazu stehen Schritt, Paketzahl und Laufzeit da.
+const SRV_AU_STEPS = ["start", "check", "prepare", "install", "verify"];
+const SRV_AU_STEP_PCT = { start: 4, check: 18, prepare: 38, install: 60, verify: 94 };
+
+function srvAuElapsed(since) {
+  const secs = Math.max(0, Math.round((Date.now() - Date.parse(since || "")) / 1000));
+  if (!Number.isFinite(secs)) return "";
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+}
+
+function srvAuProgress(running) {
+  const phase = SRV_AU_PHASES()[running.phase] ? running.phase : "start";
+  const check = running.kind === "check";  // nur „Neu prüfen“: kein Lauf mit Schritten
+  const step = SRV_AU_STEPS.indexOf(phase) + 1;
+  const box = node("section", "srv-au-progress");
+  box.setAttribute("role", "status");
+  const line = node("div", "srv-au-pline");
+  line.append(node("b", "", SRV_AU_PHASES()[phase]));
+  const elapsed = srvAuElapsed(running.since);
+  if (elapsed) line.append(node("span", "srv-hint", elapsed));
+  const bar = node("div", "srv-au-bar" + (check || phase === "install" ? " live" : ""));
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-valuemin", "0");
+  bar.setAttribute("aria-valuemax", "100");
+  bar.setAttribute("aria-label", tr("Fortschritt der Aktualisierung"));
+  const fill = node("span", "srv-au-fill");
+  if (check) {
+    bar.classList.add("open");  // ohne Zahl: nur der laufende Streifen
+  } else {
+    const pct = SRV_AU_STEP_PCT[phase] || 4;
+    bar.setAttribute("aria-valuenow", String(pct));
+    fill.style.width = `${pct}%`;
+  }
+  bar.append(fill);
+  box.append(line, bar);
+  if (!check) {
+    const bits = [tr("Schritt {0} von {1}", step, SRV_AU_STEPS.length)];
+    if (running.total) bits.push(running.total === 1 ? tr("1 Paket") : tr("{0} Pakete", running.total));
+    box.append(node("span", "srv-hint", bits.join(" · ")));
+  }
   return box;
 }
 
@@ -946,16 +1016,11 @@ function srvAuDraw() {
   }
   const locked = srvAu.busy || !!d.running;
 
-  // 1. Schalter und Zeitplan, oder der Hinweis auf den Updateplan, dem der Server folgt
-  body.append(d.plan ? srvAuPlanBox(d, locked) : srvAuOwnBox(d, locked));
+  // 1. Läuft gerade etwas? Der Fortschritt steht ganz oben, damit man ihn nicht suchen muss
+  if (d.running) body.append(srvAuProgress(d.running));
 
-  // 2. Läuft gerade etwas?
-  if (d.running) {
-    const phase = SRV_AU_PHASES()[d.running.phase] || SRV_AU_PHASES().start;
-    const run = node("p", "srv-au-banner busy", phase);
-    run.setAttribute("role", "status");
-    body.append(run);
-  }
+  // 2. Schalter und Zeitplan, oder der Hinweis auf den Updateplan, dem der Server folgt
+  body.append(d.plan ? srvAuPlanBox(d, locked) : srvAuOwnBox(d, locked));
 
   // 3. Vorschau
   const pv = d.preview;

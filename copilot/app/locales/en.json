@@ -908,5 +908,7 @@
  "Vorgehen nachlesen: {topic}": "Read best practice: {topic}",
  "Übersicht": "Overview",
  "Dieser Chat existiert nicht mehr.": "This chat no longer exists.",
- "Diese Nachricht gibt es nicht mehr. Die Ansicht wird aufgefrischt.": "This message no longer exists. The view is being refreshed."
+ "Diese Nachricht gibt es nicht mehr. Die Ansicht wird aufgefrischt.": "This message no longer exists. The view is being refreshed.",
+ "Automatische Aktualisierung: {n} Pakete": "Automatic update: {n} packages",
+ "{n} übergangen": "{n} skipped"
 }
