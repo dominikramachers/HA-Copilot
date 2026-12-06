@@ -1,5 +1,40 @@
 [
   {
+    "version": "0.70.3",
+    "items": [
+      {
+        "de": {
+          "title": "Deine Bilder bleiben im Chat",
+          "text": "Bilder, die du mir schickst, bleiben jetzt im Chat sichtbar, auch nach dem Neuladen. Sie bleiben so lange erhalten wie meine eigenen Bilder (30 Tage), danach erscheint ein Hinweis."
+        },
+        "en": {
+          "title": "Your pictures stay in the chat",
+          "text": "Pictures you send me now stay visible in the chat, even after reloading. They are kept as long as my own pictures (30 days); after that, a note appears in their place."
+        }
+      },
+      {
+        "de": {
+          "title": "Links sind anklickbar",
+          "text": "Internetadressen in meinen Antworten und in deinen Nachrichten sind jetzt von selbst Links, auch in Listen und unter „Sources“. Ein Klick öffnet sie in einem neuen Tab."
+        },
+        "en": {
+          "title": "Links are clickable",
+          "text": "Web addresses in my answers and in your messages are now links automatically, also in lists and under \"Sources\". One click opens them in a new tab."
+        }
+      },
+      {
+        "de": {
+          "title": "Ich melde mich bei Rückfragen",
+          "text": "Wenn ich dich etwas fragen muss und du den Chat nicht offen hast, bekommst du eine Meldung aufs Handy. Sobald du antwortest, verschwindet sie wieder."
+        },
+        "en": {
+          "title": "I let you know about questions",
+          "text": "When I need to ask you something and you don't have the chat open, you get a notification on your phone. As soon as you answer, it disappears again."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.70.2",
     "items": [
       {

@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.70.3
 
 Bilder, die du an die KI schickst, bleiben im Chat sichtbar, Webadressen in Chat-Texten sind von selbst anklickbar, und eine wartende Rückfrage der KI meldet sich aufs Handy.
 - **Anlass.** Angehängte Bilder zeigten nach dem Neuladen nur „Das Bild liegt nicht mehr vor. Es wurde nur für die Antwort der KI verwendet.“ Die Beschreibung von `images.keep_days` (seit 0.70.0) versprach 30 Tage auch für angehängte Bilder, aber zwei Dinge fehlten: (1) `attachments.persist` legte ein Bild nur ab, wenn die Bilderzeugung eingeschaltet war (als Vorlage für die KI), und (2) die Nachricht in der Datenbank enthielt nur Name, Art und Größe, keinen Verweis auf die abgelegte Datei. Die Oberfläche hatte daher nach dem Neuladen nichts zum Anzeigen (die Vorschau im Browser gab es nur bis dahin).
