@@ -59,6 +59,7 @@ FIXED_VALUES = frozenset({
 # Kurzschreibweise der Tests (flacher Name) -> Gruppe und Feld in der Konfiguration (`chat:`, `images:`, `voice:`)
 GROUPED = {
     "model": ("chat", "model"),
+    "max_turns": ("chat", "max_turns"),
     "memory_enabled": ("chat", "memory_enabled"),
     "schedules_enabled": ("chat", "schedules_enabled"),
     "incognito_enabled": ("chat", "incognito_enabled"),

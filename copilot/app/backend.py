@@ -35,7 +35,7 @@ WEB_TOOL = "WebSearch"  # eingebautes Suchwerkzeug von Claude (läuft bei Anthro
 
 # Obergrenze für den wiederholten Verlauf (Zeichen). Ältere Nachrichten fallen zuerst weg.
 MAX_HISTORY_CHARS = 120_000
-MAX_TOOL_TURNS = 30  # Runden (Werkzeugaufrufe) je Antwort, wenn Werkzeuge erlaubt sind
+MAX_TOOL_TURNS = 60  # Standard: Schritte (Werkzeugaufrufe) je Antwort, wenn Werkzeuge erlaubt sind (Option chat.max_turns; 0 = unbegrenzt)
 
 NO_TOOLS = (
     "Du hast keine Werkzeuge und keinen Zugriff auf Dateien, Geräte oder das Netzwerk; "
@@ -434,7 +434,28 @@ _ERROR_MESSAGES = {
 }
 
 
-def map_error(code: str | None, status: int | None = None, *, resets_at: int | None = None, model: str | None = None) -> str:
+def turn_limit_message(turns: int | None) -> str:
+    """Hinweis, wenn eine Antwort an die Obergrenze der Schritte stößt (Claude und ChatGPT gleich)."""
+    if turns:
+        return tr(
+            "Das Limit von {turns} Schritten für diese Antwort ist erreicht. Was bis hierhin erledigt wurde, bleibt bestehen. "
+            "Schreibe „weiter“, dann geht es an dieser Stelle weiter. "
+            "Das Limit lässt sich in den Add-on-Optionen unter Chat → „Schritte je Antwort“ ändern (0 = unbegrenzt).",
+            turns=turns,
+        )
+    return tr(
+        "Das Limit für die Schritte dieser Antwort ist erreicht. Was bis hierhin erledigt wurde, bleibt bestehen. "
+        "Schreibe „weiter“, dann geht es an dieser Stelle weiter. "
+        "Das Limit lässt sich in den Add-on-Optionen unter Chat → „Schritte je Antwort“ ändern (0 = unbegrenzt)."
+    )
+
+
+def map_error(
+    code: str | None, status: int | None = None, *, resets_at: int | None = None, model: str | None = None,
+    subtype: str | None = None, turns: int | None = None,
+) -> str:
+    if subtype == "error_max_turns":  # kein Fehler der Verbindung: die Antwort hat die Obergrenze der Schritte erreicht
+        return turn_limit_message(turns)
     if (code == "rate_limit" or status == 429) and resets_at:
         return tr("Das Nutzungslimit deines Abos ist erreicht.")  # die Oberfläche ergänzt, wann es zurückgesetzt wird
     if code == "invalid_request" and model:
@@ -458,6 +479,7 @@ class ClaudeSdkBackend:
         state_dir: Path,
         title_model: str = "claude-haiku-5-5",
         api_key: str = "",
+        max_turns: int | None = None,
     ) -> None:
         if not token and not api_key:
             raise BackendError(
@@ -467,10 +489,15 @@ class ClaudeSdkBackend:
         self._api_key = api_key  # hat Vorrang: dann wird nach Verbrauch bei Anthropic abgerechnet, nicht über ein Abo
         self._model = model
         self._title_model = title_model
+        self._max_turns = max_turns  # None = Standard (MAX_TOOL_TURNS), 0 = unbegrenzt
         self._config_dir = state_dir / "claude-config"
         self._work_dir = state_dir / "claude-work"
         for d in (self._config_dir, self._work_dir):
             d.mkdir(parents=True, exist_ok=True)
+
+    def turn_limit(self) -> int:
+        """Schritte je Antwort mit Werkzeugen; 0 = unbegrenzt."""
+        return MAX_TOOL_TURNS if self._max_turns is None else self._max_turns
 
     def _options(self, effort: str, model: str | None = None, system: str | None = None, tools: list[ToolSpec] | None = None, web: bool = False, guard: StopGuard | None = None):
         from claude_agent_sdk import ClaudeAgentOptions
@@ -509,7 +536,7 @@ class ClaudeSdkBackend:
             tools=builtin,
             **({} if agentic else {"disallowed_tools": ["*"]}),
             permission_mode="dontAsk",
-            max_turns=MAX_TOOL_TURNS if agentic else 1,
+            max_turns=(self.turn_limit() or None) if agentic else 1,  # None: unbegrenzt
             **extra,
             include_partial_messages=True,
             setting_sources=[],
@@ -646,7 +673,10 @@ class ClaudeSdkBackend:
                                 error_code, msg.api_error_status, msg.subtype,
                             )
                             raise BackendError(
-                                map_error(error_code, msg.api_error_status, resets_at=rejected_until, model=model),
+                                map_error(
+                                    error_code, msg.api_error_status, resets_at=rejected_until, model=model,
+                                    subtype=msg.subtype, turns=self.turn_limit(),
+                                ),
                                 resets_at=rejected_until,
                             )
         except BackendError:

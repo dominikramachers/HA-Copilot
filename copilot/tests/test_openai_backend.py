@@ -268,7 +268,24 @@ def test_too_many_tool_rounds_stop_with_a_note(monkeypatch):
     monkeypatch.setattr("app.backend_openai.MAX_TOOL_TURNS", 3)
     fake = FakeOpenAI(call("ha_ping", {}), call("ha_ping", {}), call("ha_ping", {}))
     text = run(collect(fake.backend(), [], "x", "low", tools=[spec()]))
-    assert "zu viele Werkzeugaufrufe" in text and len(fake.requests) == 3
+    assert "Limit von 3 Schritten" in text and "weiter" in text and len(fake.requests) == 3
+
+
+def test_openai_turn_limit_zero_means_unlimited(monkeypatch):
+    monkeypatch.setattr("app.backend_openai.MAX_TOOL_TURNS", 2)  # der Standard würde hier schon nach zwei Runden stoppen
+    fake = FakeOpenAI(*[call("ha_ping", {}) for _ in range(5)], answer("fertig"))
+    backend = fake.backend()
+    backend._max_turns = 0
+    text = run(collect(backend, [], "x", "low", tools=[spec()]))
+    assert text.endswith("fertig") and "Limit" not in text and len(fake.requests) == 6
+
+
+def test_openai_turn_limit_follows_the_option(monkeypatch):
+    fake = FakeOpenAI(*[call("ha_ping", {}) for _ in range(4)], answer("fertig"))
+    backend = fake.backend()
+    backend._max_turns = 2
+    text = run(collect(backend, [], "x", "low", tools=[spec()]))
+    assert "Limit von 2 Schritten" in text and len(fake.requests) == 2
 
 
 def test_web_search_is_a_hosted_tool_and_shows_up_as_an_action():

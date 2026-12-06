@@ -65,6 +65,9 @@ configuration:
       model:
         name: Standard-Modell
         description: Modell für neue Chats, z. B. claude-sonnet-5-5. In der Oberfläche kann man es je Chat wechseln (Opus und Haiku stehen zusätzlich zur Wahl).
+      max_turns:
+        name: Schritte je Antwort (0 = unbegrenzt)
+        description: 'Wie viele Schritte (Werkzeugaufrufe, z. B. in Home Assistant, über Konnektoren oder im Web) die KI in einer einzelnen Antwort höchstens machen darf (Standard 60, 0 = unbegrenzt). Ist die Grenze erreicht, endet die Antwort mit einem Hinweis; bereits gemachte Änderungen bleiben, mit „weiter“ im Chat macht die KI weiter. Bei 0 begrenzt nur noch die Zeitgrenze der Antwort. Ein höherer Wert kann mehr Verbrauch bedeuten.'
       memory_enabled:
         name: Gedächtnis der KI
         description: 'An (Standard): Die KI merkt sich Fakten selbstständig, für den ganzen Haushalt und getrennt für jede Person. Jeder kann die Einträge im Chat unter „Gedächtnis“ ansehen, ändern und löschen. Aus: kein Gedächtnis.'

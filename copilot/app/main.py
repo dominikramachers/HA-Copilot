@@ -4421,14 +4421,14 @@ def main() -> None:
     if settings.backend == "claude":
         backend: ChatBackend = ClaudeSdkBackend(
             settings.claude_oauth_token, settings.model, DB_PATH.parent, settings.title_model,
-            api_key=settings.anthropic_api_key,
+            api_key=settings.anthropic_api_key, max_turns=settings.max_turns,
         )
-        log.info("KI-Backend: Claude (%s), Standard-Aufwand %s", settings.model, settings.default_effort)
+        log.info("KI-Backend: Claude (%s), Standard-Aufwand %s, Schritte je Antwort %s", settings.model, settings.default_effort, settings.max_turns or "unbegrenzt")
     else:
         backend = EchoBackend()
         log.warning("KI-Backend: Echo-Testmodus – es wird KEINE echte KI verwendet")
     if settings.openai_active:
-        backend = RouterBackend(backend, OpenAIBackend(settings.openai_chat_key, settings.openai_models[0]))
+        backend = RouterBackend(backend, OpenAIBackend(settings.openai_chat_key, settings.openai_models[0], max_turns=settings.max_turns))
         log.info("KI-Backend: zusätzlich ChatGPT (%s)", ", ".join(settings.openai_models))
     elif settings.openai_enabled:
         log.warning("ChatGPT ist eingeschaltet, aber es fehlt der OpenAI-Schlüssel (Gruppe Chat oder Bilder): ChatGPT bleibt aus")

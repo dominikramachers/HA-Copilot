@@ -2,7 +2,7 @@
 
 Privater KI-Chat für Home Assistant. Jedes Profil hat eigene Chats, die für andere Profile unsichtbar sind.
 
-**Stand: 0.70.1.** Was in welcher Version neu ist, steht im Reiter „Änderungsprotokoll“.
+**Stand: 0.70.2.** Was in welcher Version neu ist, steht im Reiter „Änderungsprotokoll“.
 
 **Schnellzugriff (Dokumentation im Repository, mit Bildern):**
 [Installation](https://github.com/dominikramachers/HA-Copilot/blob/main/docs/installation.md) ·
@@ -107,6 +107,10 @@ Beides nur hier im Add-on eintragen, nie in Chats, Repos oder Screenshots. Die F
 ### `chat.model`
 
 Das normale Modell für **Auto** (Standard `claude-sonnet-5-5`): Chats ohne eigene Wahl und ohne persönliches Standardmodell laufen im Modus Auto, der seit 0.67.0 je Nachricht zwischen Haiku, diesem Modell und Opus wählt und mit eingeschaltetem ChatGPT Text- und Alltagsanfragen dorthin gibt (siehe „Modellwahl“). Im Chat lässt sich der Aufwand (`low`, `medium`, `high`; voreingestellt `medium`) pro Nachricht im Menü rechts unter dem Eingabefeld umschalten („Aufwand“), die Auswahl merkt sich der Browser. Weitere Modelle (Opus, Haiku) stehen fest zur Auswahl, dazu die ChatGPT-Modelle, wenn sie eingeschaltet sind (nächster Abschnitt). Chat-Titel erzeugt ein kleines Modell beim Anbieter des Chats (bei Claude Haiku).
+
+### `chat.max_turns` (ab 0.70.2)
+
+Wie viele **Schritte** (Werkzeugaufrufe, etwa in Home Assistant, über Konnektoren, auf Servern oder im Web) die KI in einer einzelnen Antwort höchstens macht. **Standard 60** (bis 0.70.1 fest 30), erlaubt 0 bis 1000, **0 = unbegrenzt**. Gilt für Claude und ChatGPT. Wird die Grenze erreicht, endet die Antwort mit dem Hinweis „Das Limit von 60 Schritten für diese Antwort ist erreicht …“: Was bis dahin gemacht wurde, bleibt bestehen, und mit „weiter“ im Chat macht die KI an der Stelle weiter. Bei 0 begrenzt nur die Zeitgrenze der Antwort (sie wächst um 25 Minuten, solange Werkzeuge laufen) und der Stopp-Knopf; ein sehr großer Auftrag kann dann viel Verbrauch erzeugen. Eine Antwort ohne Werkzeuge und ohne Websuche hat immer nur eine Runde.
 
 ### `chat.openai_enabled`, `chat.openai_api_key`, `chat.openai_key_expires`, `chat.openai_models`, `chat.openai_limit_month` (ab 0.55.0)
 
