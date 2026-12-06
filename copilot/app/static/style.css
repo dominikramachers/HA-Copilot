@@ -371,11 +371,24 @@ button.img-card:disabled { opacity: .55; cursor: default; }
 .md .code-btn { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--text-2); transition: background .12s, color .12s; }
 .md .code-btn .icon { width: 16px; height: 16px; }
 .md .code-btn:hover, .md .code-btn:focus-visible { background: var(--chip); color: var(--text); }
-.md .tbl { margin: .9em 0; overflow-x: auto; border: 1px solid var(--line-2); border-radius: var(--r-2); }
+/* Tabellen: ganze Wörter statt Zeichenbruch (.msg erlaubt sonst „anywhere“ und quetscht Spalten auf wenige Buchstaben), zu breite Tabellen
+   laufen waagerecht, ab drei Spalten wird eine schmale Tabelle (je nach Breite des Chats, nicht des Bildschirms) zu Karten. */
+.md .tbl { container: md-tbl / inline-size; margin: .9em 0; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; border: 1px solid var(--line-2); border-radius: var(--r-2); }
 .md table { border-collapse: collapse; width: 100%; font-size: .95em; }
-.md th, .md td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
-.md th { font-weight: 600; background: var(--chip); white-space: nowrap; }
+.md th, .md td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
+.md th { font-weight: 600; background: var(--chip); }
 .md tr:last-child td { border-bottom: 0; }
+@container md-tbl (max-width: 560px) {
+  .md .tbl-multi table, .md .tbl-multi tbody, .md .tbl-multi tr, .md .tbl-multi td { display: block; width: auto; }
+  .md .tbl-multi thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* nur noch für Screenreader */
+  .md .tbl-multi tr { padding: 10px 14px; border-bottom: 1px solid var(--line-2); }
+  .md .tbl-multi tr:last-child { border-bottom: 0; }
+  .md .tbl-multi td { padding: 3px 0; border: 0; min-width: 0; }
+  .md .tbl-multi td:empty { display: none; }
+  .md .tbl-multi td:first-child { padding-bottom: 6px; font-weight: 600; }
+  .md .tbl-multi td::before { content: attr(data-label); display: block; font-size: .82em; line-height: 1.35; font-weight: 600; color: var(--text-2); }
+  .md .tbl-multi td[data-label=""]::before { display: none; }
+}
 
 .compact-note { display: flex; align-items: center; gap: 10px; margin: 6px 0 24px; padding: 10px 14px; border-radius: var(--r-2); background: var(--chip); color: var(--text-2); font-size: 13px; line-height: 1.4; }
 .compact-note .icon { width: 17px; height: 17px; }

@@ -260,15 +260,34 @@
         const wrap = document.createElement("div");
         wrap.className = "tbl";
         const table = document.createElement("table");
+        table.setAttribute("role", "table"); // bleibt auch dann eine Tabelle für Screenreader, wenn sie schmal als Karten gezeigt wird
         const head = document.createElement("tr");
-        for (const text of cells(line)) { const th = document.createElement("th"); inline(text, th); head.append(th); }
+        head.setAttribute("role", "row");
+        const labels = [];
+        for (const text of cells(line)) {
+          const th = document.createElement("th");
+          th.setAttribute("role", "columnheader");
+          inline(text, th);
+          labels.push(th.textContent.trim());
+          head.append(th);
+        }
+        if (labels.length >= 3) wrap.classList.add("tbl-multi"); // ab drei Spalten wird sie bei schmaler Anzeige zu Karten
         const thead = document.createElement("thead");
+        thead.setAttribute("role", "rowgroup");
         thead.append(head);
         const tbody = document.createElement("tbody");
+        tbody.setAttribute("role", "rowgroup");
         i += 2;
         while (i < lines.length && /\|/.test(lines[i]) && !/^\s*$/.test(lines[i])) {
           const trow = document.createElement("tr");
-          for (const text of cells(lines[i])) { const td = document.createElement("td"); inline(text, td); trow.append(td); }
+          trow.setAttribute("role", "row");
+          cells(lines[i]).forEach((text, col) => {
+            const td = document.createElement("td");
+            td.setAttribute("role", "cell");
+            td.setAttribute("data-label", labels[col] || ""); // Beschriftung der Zelle in der Kartenansicht
+            inline(text, td);
+            trow.append(td);
+          });
           tbody.append(trow);
           i++;
         }
