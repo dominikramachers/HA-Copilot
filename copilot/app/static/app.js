@@ -10417,7 +10417,7 @@ function usageAllBlock(alive) {
   return box;
 }
 
-// Meldungen aufs Handy: an/aus und auf welchen Geräten (Home-Assistant-App). Die Meldung kommt nur, wenn eine Antwort ungelesen bleibt.
+// Meldungen aufs Handy: an/aus und auf welchen Geräten (Home-Assistant-App). Die Meldung kommt nur, wenn eine Antwort ungelesen bleibt oder eine Rückfrage wartet.
 function notifyPanel(body, alive) {
   const box = node("div", "notify-box");
   body.append(box);
@@ -10437,7 +10437,7 @@ function notifyPanel(body, alive) {
     const parts = [];
     const row = node("div", "set-row");
     const text = node("div", "set-row-text");
-    text.append(node("b", "", tr("Meldungen aufs Handy")), node("span", "", tr("Wenn du eine Antwort nicht liest, melde ich mich nach etwa {0} Sekunden. Ist der Chat auf einem deiner Geräte offen, bleibt es still. Sobald du ihn liest, verschwindet die Meldung wieder.", data.delay)));
+    text.append(node("b", "", tr("Meldungen aufs Handy")), node("span", "", tr("Wenn du eine Antwort nicht liest oder ich dir eine Rückfrage stelle, melde ich mich nach etwa {0} Sekunden. Ist der Chat auf einem deiner Geräte offen, bleibt es still. Sobald du ihn liest oder die Rückfrage beantwortest, verschwindet die Meldung wieder.", data.delay)));
     const toggle = node("button", "sched-switch");
     toggle.type = "button";
     toggle.setAttribute("role", "switch");

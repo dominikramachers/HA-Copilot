@@ -287,3 +287,115 @@ def test_a_failing_icon_lookup_never_blocks_the_notification(store):
     chat = unread_chat(store)
     assert run(notifier.announce(profile(), chat, "Text")) is True
     assert "icon_url" not in ha.sent()[0]["service_data"]["data"]
+
+
+# --- Rückfragen der KI ---------------------------------------------------------------------------------------------
+
+def test_waiting_question_is_announced_when_nobody_watches(store):
+    _, _, notifier, ha = build(store)
+    chat = unread_chat(store)
+    assert run(notifier.announce_question(profile(), chat, "Rückfrage: Welches Zimmer?", lambda: True)) is True
+    (call,) = ha.sent()
+    assert call["service"] == "mobile_app_pixel"
+    data = call["service_data"]
+    assert data["title"] == "Heizplan" and data["message"] == "Rückfrage: Welches Zimmer?"
+    assert data["data"]["tag"] == f"copilot-ask-{chat}"  # eigener Tag, damit die Antwort-Meldung unberührt bleibt
+
+
+def test_question_stays_quiet_when_chat_is_open_answered_or_switched_off(store):
+    _, _, notifier, ha = build(store)
+    chat = unread_chat(store)
+    notifier.presence.seen("adm01", "laptop", chat)
+    assert run(notifier.announce_question(profile(), chat, "Frage", lambda: True)) is False
+    notifier.presence.seen("adm01", "laptop", None)
+    assert run(notifier.announce_question(profile(), chat, "Frage", lambda: False)) is False  # schon beantwortet
+    notifier.save(profile(), False, [])
+    assert run(notifier.announce_question(profile(), chat, "Frage", lambda: True)) is False
+    assert ha.sent() == []
+
+
+def test_question_answered_during_the_grace_period_sends_nothing(store):
+    _, _, notifier, ha = build(store, delay=0.05)
+    chat = unread_chat(store)
+    waiting = [True]
+
+    async def go():
+        task = asyncio.ensure_future(notifier.announce_question(profile(), chat, "Frage", lambda: waiting[0]))
+        await asyncio.sleep(0.01)
+        waiting[0] = False
+        return await task
+
+    assert run(go()) is False and ha.sent() == []
+
+
+def test_question_notification_is_cleared_when_answered(store):
+    _, _, notifier, ha = build(store)
+    chat = unread_chat(store)
+    run(notifier.announce_question(profile(), chat, "Frage", lambda: True))
+    ha.calls.clear()
+    run(notifier.clear_question("adm01", chat))
+    (call,) = ha.sent()
+    assert call["service_data"] == {"message": "clear_notification", "data": {"tag": f"copilot-ask-{chat}"}}
+    run(notifier.clear_question("adm01", chat))
+    assert len(ha.sent()) == 1  # nur einmal entfernt
+
+
+def test_question_answered_while_the_message_is_on_its_way_is_removed_again(store):
+    _, _, notifier, ha = build(store)
+    chat = unread_chat(store)
+    states = iter([True, False])  # vor dem Senden noch offen, danach beantwortet
+    assert run(notifier.announce_question(profile(), chat, "Frage", lambda: next(states))) is False
+    assert [c["service_data"].get("message") for c in ha.sent()] == ["Frage", "clear_notification"]
+
+
+
+def test_ask_user_in_a_run_notifies_the_phone_and_clears_it_after_the_answer(store, monkeypatch):
+    """Ende zu Ende: die KI stellt per ask_user eine Rückfrage, das Handy bekommt eine Meldung, die Antwort räumt sie weg."""
+    from test_questions import AskingBackend, waiting
+
+    monkeypatch.setattr(notifierlib, "NOTIFY_DELAY_SECONDS", 0)
+    ha = PhoneHa()
+    app = build_ingress_app(SETTINGS, store, AskingBackend(), ha=ha)
+    chat = store.create_chat("adm01", "Büro")["id"]
+
+    async def go():
+        post = asyncio.create_task(asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Gestalte mein Büro um"}))
+        await waiting(app, chat)
+        for _ in range(100):
+            if ha.sent():
+                break
+            await asyncio.sleep(0.05)
+        asked = list(ha.sent())
+        await asgi(app, "POST", f"/api/chats/{chat}/answer", {"id": 1, "skipped": True})
+        await post
+        for _ in range(100):
+            if len(ha.sent()) > len(asked):
+                break
+            await asyncio.sleep(0.05)
+        return asked
+
+    asked = asyncio.run(go())
+    (call,) = asked
+    assert call["service_data"]["message"] == "Rückfrage: Wo soll die Box erscheinen? (und 1 weitere)"
+    assert call["service_data"]["data"]["tag"] == f"copilot-ask-{chat}"
+    clear = [c for c in ha.sent() if c["service_data"].get("message") == "clear_notification" and c["service_data"]["data"]["tag"] == f"copilot-ask-{chat}"]
+    assert len(clear) == 1  # nach der Antwort ist die Meldung wieder weg
+
+
+def test_question_in_an_incognito_chat_is_never_announced(store, monkeypatch):
+    from test_questions import AskingBackend
+
+    monkeypatch.setattr(notifierlib, "NOTIFY_DELAY_SECONDS", 0)
+    ha = PhoneHa()
+    app = build_ingress_app(SETTINGS, store, AskingBackend(), ha=ha)
+    chat = store.create_chat("adm01", "Büro", kind="incognito")["id"]
+
+    async def go():
+        post = asyncio.create_task(asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hallo"}))
+        await asyncio.sleep(0.6)  # Inkognito-Chats stehen nicht in der Liste: einfach etwas warten, bis die Rückfrage offen ist
+        sent = [c for c in ha.sent() if c["service_data"].get("data", {}).get("tag") == f"copilot-ask-{chat}"]
+        await asgi(app, "POST", f"/api/chats/{chat}/answer", {"id": 1, "skipped": True})
+        await post
+        return sent
+
+    assert asyncio.run(go()) == []

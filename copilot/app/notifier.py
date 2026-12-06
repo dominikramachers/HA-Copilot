@@ -6,6 +6,9 @@ einmal. Ist der Chat dann noch ungelesen und niemand sieht ihn an, geht eine Mel
 (Home-Assistant-App, ``notify.mobile_app_*``). Wird der Chat danach irgendwo gelesen, verschwindet die Meldung
 von den Geräten wieder.
 
+Dasselbe gilt für Rückfragen der KI (Auswahlfragen und „Zulassen oder Ablehnen“): Wartet eine Rückfrage und die Person sieht den
+Chat nicht an, geht nach der Schonfrist eine Meldung raus; sie verschwindet, sobald die Rückfrage beantwortet oder abgelaufen ist.
+
 „Chat offen“ meldet die Oberfläche selbst (``Presence``): sichtbarer Tab mit diesem Chat, alle 20 Sekunden erneuert.
 """
 from __future__ import annotations
@@ -86,6 +89,7 @@ class Notifier:
         self.presence = presence
         self.delay = NOTIFY_DELAY_SECONDS if delay is None else delay
         self._sent: dict[tuple[str, str], list[str]] = {}  # (Person, Chat) → Geräte, die gerade eine Meldung zeigen
+        self._asked: dict[tuple[str, str], list[str]] = {}  # (Person, Chat) → Geräte, die gerade eine Meldung zu einer Rückfrage zeigen
         self._tasks: set[asyncio.Task] = set()
         self._icon: tuple[float, str | None] | None = None  # (Zeitpunkt, Icon) aus Enhanced Notify
 
@@ -267,6 +271,81 @@ class Notifier:
         if sent:
             self._sent[(profile.id, chat_id)] = sent
         return bool(sent)
+
+    def spawn_question(self, profile: Profile, chat_id: str, message: str, still_waiting: Callable[[], bool]) -> None:
+        """Im Hintergrund: Die KI hat eine Rückfrage gestellt, bei Bedarf aufs Handy melden."""
+        task = asyncio.ensure_future(self._announce_question_safely(profile, chat_id, message, still_waiting))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def spawn_clear_question(self, profile_id: str, chat_id: str) -> None:
+        if (profile_id, chat_id) not in self._asked:
+            return
+        task = asyncio.ensure_future(self.clear_question(profile_id, chat_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _announce_question_safely(self, profile: Profile, chat_id: str, message: str, still_waiting: Callable[[], bool]) -> None:
+        try:
+            await self.announce_question(profile, chat_id, message, still_waiting)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Meldung zur Rückfrage fehlgeschlagen", exc_info=True)
+
+    async def announce_question(self, profile: Profile, chat_id: str, message: str, still_waiting: Callable[[], bool]) -> bool:
+        """Meldet eine wartende Rückfrage. Liefert ``True``, wenn eine Meldung rausging.
+
+        Es gelten dieselben Regeln wie bei einer ungelesenen Antwort: nur wenn die Person den Chat auf keinem Gerät ansieht, nach der
+        Schonfrist, und nur wenn die Rückfrage dann noch offen ist (``still_waiting``)."""
+        if not self.available or not self.enabled(profile) or self.presence.watching(profile.id, chat_id):
+            return False
+        if self.delay > 0:
+            await asyncio.sleep(self.delay)
+        if not still_waiting() or self.presence.watching(profile.id, chat_id):
+            return False
+        chat = self.store.get_chat(profile.id, chat_id)
+        if not chat:
+            return False
+        devices = await self.selected(profile)
+        if not devices:
+            return False
+        data: dict[str, Any] = {"tag": f"copilot-ask-{chat_id}", "group": "copilot"}
+        base = self.settings.public_base_url
+        if base:
+            data.update(url=base, clickAction=base)
+        icon = await self.push_icon()
+        if icon:
+            data["icon_url"] = icon
+        payload = {"title": (chat.get("title") or self.settings.app_name)[:120], "message": message[:EXCERPT], "data": data}
+        sent: list[str] = []
+        for device in devices:
+            _, _, name = device.partition(".")
+            try:
+                await self.ha.call({"type": "call_service", "domain": "notify", "service": name, "service_data": payload})  # type: ignore[union-attr]
+                sent.append(device)
+            except HaApiError as exc:
+                log.warning("Benachrichtigung an %s fehlgeschlagen: %s", device, exc)
+        if not sent:
+            return False
+        if not still_waiting():  # inzwischen beantwortet, während die Meldung unterwegs war: gleich wieder wegnehmen
+            await self._clear_devices(sent, f"copilot-ask-{chat_id}")
+            return False
+        self._asked[(profile.id, chat_id)] = sent
+        return True
+
+    async def clear_question(self, profile_id: str, chat_id: str) -> None:
+        """Die Rückfrage ist beantwortet oder abgelaufen: die Meldung von den Geräten entfernen."""
+        await self._clear_devices(self._asked.pop((profile_id, chat_id), []), f"copilot-ask-{chat_id}")
+
+    async def _clear_devices(self, devices: list[str], tag: str) -> None:
+        for device in devices:
+            _, _, name = device.partition(".")
+            try:
+                await self.ha.call({"type": "call_service", "domain": "notify", "service": name,  # type: ignore[union-attr]
+                                    "service_data": {"message": "clear_notification", "data": {"tag": tag}}})
+            except HaApiError as exc:
+                log.info("Meldung auf %s nicht entfernt: %s", device, exc)
 
     def spawn_text(self, profile: Profile, tag: str, title: str, message: str, *, fallback: Callable[[], Awaitable[None]] | None = None) -> None:
         """Im Hintergrund: einen Hinweis aufs Handy schicken, falls die Person die Oberfläche gerade nicht offen hat."""

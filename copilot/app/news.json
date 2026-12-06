@@ -21,6 +21,16 @@
           "title": "Links are clickable",
           "text": "Web addresses in my answers and in your messages are now links automatically, also in lists and under \"Sources\". One click opens them in a new tab."
         }
+      },
+      {
+        "de": {
+          "title": "Ich melde mich bei Rückfragen",
+          "text": "Wenn ich dich etwas fragen muss und du den Chat nicht offen hast, bekommst du eine Meldung aufs Handy. Sobald du antwortest, verschwindet sie wieder."
+        },
+        "en": {
+          "title": "I let you know about questions",
+          "text": "When I need to ask you something and you don't have the chat open, you get a notification on your phone. As soon as you answer, it disappears again."
+        }
       }
     ]
   },
