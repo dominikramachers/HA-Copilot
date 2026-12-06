@@ -1,6 +1,6 @@
 name: Agent signieren
 
-# Beim Veröffentlichen eines Releases (von Hand oder über den Workflow „Create Release“): die Programme des Server-Agenten bauen, mit dem Schlüssel aus dem Secret AGENT_SIGNING_KEY
+# Beim Veröffentlichen eines Releases (von Hand oder über den Workflow „Veröffentlichen“): die Programme des Server-Agenten bauen, mit dem Schlüssel aus dem Secret AGENT_SIGNING_KEY
 # signieren und als Dateien an das Release hängen. Das Add-on holt sie beim Bauen (copilot/agent/fetch-signed.sh) und prüft sie mit
 # dem öffentlichen Schlüssel copilot/agent/update_key.pub. Einrichtung: SECURITY.md, Abschnitt "Agenten-Programme signieren".
 
@@ -12,7 +12,7 @@ on:
       tag:
         description: "Tag des Releases, z. B. v0.61.0 (nachträglich signieren oder erneut versuchen)"
         required: true
-  workflow_call: # aus „Create Release“ (release.yml): legt Version und Release an und ruft dann das Signieren auf
+  workflow_call: # aus „Veröffentlichen“ (release.yml): legt Version und Release an und ruft dann das Signieren auf
     inputs:
       tag:
         description: "Tag des Releases, z. B. v0.61.0"
