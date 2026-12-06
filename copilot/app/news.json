@@ -21,6 +21,16 @@
           "title": "A clear note at the limit",
           "text": "If I still reach the limit, I now tell you clearly. Everything done stays in place, and when you write \"continue\" I pick up where I stopped."
         }
+      },
+      {
+        "de": {
+          "title": "Tabellen passen sich der Breite an",
+          "text": "Tabellen in meinen Antworten bleiben jetzt auch auf dem Handy gut lesbar: Schmale Anzeigen zeigen jede Zeile als Karte, breite Tabellen lassen sich seitlich wischen."
+        },
+        "en": {
+          "title": "Tables fit the screen",
+          "text": "Tables in my answers now stay easy to read on a phone too: narrow screens show each row as a card, and wide tables can be swiped sideways."
+        }
       }
     ]
   },
