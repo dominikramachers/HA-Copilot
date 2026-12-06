@@ -91,6 +91,7 @@ TITLE_MODEL = "claude-haiku-5-5"
 VOICE_MODEL = "claude-haiku-5-5"  # gesprochene Antworten: das schnelle Modell (bleibt immer Claude)
 AUTO_MODEL = "auto"  # in der Modellwahl: das in der App eingestellte Standard-Modell
 DEFAULT_OPENAI_MODELS = ("gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-sol")  # neben den Claude-Modellen wählbar, wenn OpenAI eingeschaltet ist
+MAX_TURNS_DEFAULT = 60  # Schritte (Werkzeugaufrufe) je Antwort, danach bricht die KI ab; 0 = unbegrenzt
 OPENAI_LIMIT_MONTH_DEFAULT = 3000  # Tausend Token im Monat für alle Personen zusammen (= 3 Mio.), danach fragt der Chat nach (0 = kein Limit)
 OPENAI_VOICES = ("alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse")  # Stimmen von gpt-4o-mini-tts
 VOICE_INSTRUCTIONS_MAX = 600  # Zeichen für eigene Wünsche an die gesprochenen Antworten (voice.instructions)
@@ -119,6 +120,7 @@ class Settings:
     openai_chat_key_expires: date | None = None
     openai_models: tuple[str, ...] = DEFAULT_OPENAI_MODELS
     openai_limit_month: int = OPENAI_LIMIT_MONTH_DEFAULT  # Tausend Token im Monat für alle Personen zusammen (0 = kein Limit)
+    max_turns: int = MAX_TURNS_DEFAULT  # Schritte (Werkzeugaufrufe) je Antwort; 0 = unbegrenzt (die Zeitgrenze der Antwort bleibt)
     web_access_default: str = "on"  # Websuche und Seiten lesen (on | off), pro Benutzer überschreibbar (web_access)
     schedules_enabled: bool = True  # geplante Aufgaben (Menüpunkt „Geplant“)
     incognito_enabled: bool = True  # Inkognito-Chat (nichts wird gespeichert)
@@ -485,7 +487,7 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         raise ConfigError("ha_access_default muss none, read, execute oder write sein")
     chat = _group(
         raw, "chat",
-        "model, memory_enabled, schedules_enabled, incognito_enabled, sharing, research_enabled, research_daily_limit, files_enabled, connector_access_default, "
+        "model, max_turns, memory_enabled, schedules_enabled, incognito_enabled, sharing, research_enabled, research_daily_limit, files_enabled, connector_access_default, "
         "openai_enabled, openai_api_key, openai_key_expires, openai_models, openai_limit_month, usd_eur_rate",
     )
     openai_models_raw = chat.get("openai_models")
@@ -508,6 +510,13 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         raise ConfigError("chat.openai_limit_month muss eine Zahl von 0 bis 100000 sein (Tausend Token, 0 = kein Limit)") from None
     if not 0 <= openai_limit_month <= 100000:
         raise ConfigError("chat.openai_limit_month muss eine Zahl von 0 bis 100000 sein (Tausend Token, 0 = kein Limit)")
+    try:
+        max_turns_raw = chat.get("max_turns")
+        max_turns = MAX_TURNS_DEFAULT if max_turns_raw is None or max_turns_raw == "" else int(max_turns_raw)
+    except (TypeError, ValueError):
+        raise ConfigError("chat.max_turns muss eine Zahl von 0 bis 1000 sein (Schritte je Antwort, 0 = unbegrenzt)") from None
+    if not 0 <= max_turns <= 1000:
+        raise ConfigError("chat.max_turns muss eine Zahl von 0 bis 1000 sein (Schritte je Antwort, 0 = unbegrenzt)")
     images = _group(raw, "images", "openai_api_key, google_api_key, openai_key_expires, google_key_expires, provider, limit_month, keep_days")
     sharing = str(chat.get("sharing") or "instance").strip().lower()
     if sharing not in SHARING_MODES:
@@ -669,6 +678,7 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         openai_chat_key_expires=_parse_date(chat.get("openai_key_expires"), "chat.openai_key_expires"),
         openai_models=openai_models,
         openai_limit_month=openai_limit_month,
+        max_turns=max_turns,
         schedules_enabled=bool(chat.get("schedules_enabled", True)),
         incognito_enabled=bool(chat.get("incognito_enabled", True)),
         sharing=sharing,

@@ -65,6 +65,9 @@ configuration:
       model:
         name: Default model
         description: Model for new chats, e.g. claude-sonnet-5-5. Users can switch it per chat (Opus and Haiku are offered as well).
+      max_turns:
+        name: Steps per answer (0 = unlimited)
+        description: 'How many steps (tool calls, e.g. in Home Assistant, through connectors or on the web) the AI may take in a single answer at most (default 60, 0 = unlimited). When the limit is reached, the answer ends with a note; changes already made stay, and typing "continue" in the chat lets the AI carry on. With 0 only the time limit of the answer applies. A higher value can mean more usage.'
       memory_enabled:
         name: AI memory
         description: 'On (default): the AI remembers facts on its own, for the whole household and separately for each person. Everyone can view, edit and delete entries in the chat under “Memory”. Off: no memory.'

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import itertools
 import json
 import logging
 import re
@@ -32,6 +33,7 @@ from .backend import (
     clean_title,
     compose_system,
     message_stamp,
+    turn_limit_message,
 )
 from .ha_tools import ToolError, ToolResult, ToolSpec
 from .taskcheck import TaskState
@@ -201,13 +203,14 @@ class _WebTrace:
 # ---------------------------------------------------------------- Backend
 
 class OpenAIBackend:
-    def __init__(self, api_key: str, model: str, *, base_url: str = OPENAI_BASE_URL, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, api_key: str, model: str, *, base_url: str = OPENAI_BASE_URL, transport: httpx.AsyncBaseTransport | None = None, max_turns: int | None = None) -> None:
         if not api_key:
             raise BackendError("Kein OpenAI-Schlüssel hinterlegt (Add-on-Option „openai_api_key“ in der Gruppe Chat oder Bilder).")
         self._key = api_key
         self._model = model
         self._url = base_url.rstrip("/") + "/responses"
         self._transport = transport
+        self._max_turns = max_turns  # None = Standard (MAX_TOOL_TURNS), 0 = unbegrenzt
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT, follow_redirects=False)
@@ -336,10 +339,11 @@ class OpenAIBackend:
             body["tools"] = offered
             body["parallel_tool_calls"] = False
         got_text = False
-        turns = MAX_TOOL_TURNS if offered else 1
+        limit = MAX_TOOL_TURNS if self._max_turns is None else self._max_turns  # 0 = unbegrenzt
+        turns = (limit or None) if offered else 1
         try:
             async with self._client() as client:
-                for turn in range(turns):
+                for turn in (range(turns) if turns else itertools.count()):
                     output: list[dict] = []
                     seen_items: list[dict] = []
                     new_turn = got_text
@@ -389,13 +393,13 @@ class OpenAIBackend:
                     calls = [i for i in output if i.get("type") == "function_call"]
                     if not calls:
                         # Aufgabenliste: nicht aufhören, solange Punkte offen sind (höchstens zweimal erinnern)
-                        nudge = tasks.reminder() if tasks is not None and turn < turns - 1 else None
+                        nudge = tasks.reminder() if tasks is not None and (turns is None or turn < turns - 1) else None
                         if nudge:
                             body["input"] = [*body["input"], *output, {"role": "user", "content": [{"type": "input_text", "text": nudge}]}]
                             continue
                         break
-                    if turn == turns - 1:
-                        yield "\n\n" + tr("_Abgebrochen: zu viele Werkzeugaufrufe in einer Antwort._")
+                    if turns is not None and turn == turns - 1:
+                        yield "\n\n_" + turn_limit_message(turns) + "_"
                         break
                     # Ausgabe der Runde (samt verschlüsseltem Denkverlauf) und die Werkzeugergebnisse zurückgeben
                     body["input"] = [*body["input"], *output, *await self._tool_outputs(calls, by_name)]

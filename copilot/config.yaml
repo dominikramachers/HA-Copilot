@@ -1,5 +1,5 @@
 name: HA Copilot
-version: "0.70.1"
+version: "0.70.2"
 slug: copilot
 url: https://github.com/dominikramachers/HA-Copilot
 description: Privater KI-Chat in Home Assistant mit getrennten Chats pro Profil
@@ -47,6 +47,7 @@ options:
     claude_oauth_token: ""
     claude_token_expires: ""
     model: claude-sonnet-5-5
+    max_turns: 60
     memory_enabled: true
     schedules_enabled: true
     incognito_enabled: true
@@ -130,6 +131,7 @@ schema:
     claude_oauth_token: password?
     claude_token_expires: str?
     model: str?
+    max_turns: int(0,1000)?
     memory_enabled: bool?
     schedules_enabled: bool?
     incognito_enabled: bool?

@@ -1,5 +1,30 @@
 [
   {
+    "version": "0.70.2",
+    "items": [
+      {
+        "de": {
+          "title": "Ich darf länger am Stück arbeiten",
+          "text": "Bei großen Aufträgen mache ich jetzt bis zu 60 Schritte in einer Antwort, vorher waren es 30. Wer möchte, stellt die Grenze selbst ein oder hebt sie ganz auf."
+        },
+        "en": {
+          "title": "I can work longer in one go",
+          "text": "On big jobs I now take up to 60 steps in one answer, up from 30. If you like, you can set the limit yourself or remove it completely."
+        }
+      },
+      {
+        "de": {
+          "title": "Klare Meldung an der Grenze",
+          "text": "Komme ich doch an die Grenze, sage ich dir das jetzt deutlich. Alles Erledigte bleibt bestehen, und mit „weiter“ mache ich an der Stelle weiter."
+        },
+        "en": {
+          "title": "A clear note at the limit",
+          "text": "If I still reach the limit, I now tell you clearly. Everything done stays in place, and when you write \"continue\" I pick up where I stopped."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.70.1",
     "items": [
       {
