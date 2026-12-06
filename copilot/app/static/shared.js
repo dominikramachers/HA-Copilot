@@ -44,7 +44,7 @@
     if (m.role === "user") {
       const bubble = document.createElement("div");
       bubble.className = "msg user";
-      bubble.textContent = m.content;
+      window.linkifyInto(bubble, m.content);
       const group = document.createElement("div");
       group.className = "msg-group user-group";
       group.append(bubble);

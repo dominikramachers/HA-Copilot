@@ -2,27 +2,59 @@
 
 // Kleiner, sicherer Markdown-Renderer: baut ausschließlich DOM-Knoten (nie innerHTML),
 // Links nur mit http(s)/mailto. Unterstützt Absätze, Überschriften, (verschachtelte) Listen, Zitate,
-// Codeblöcke (``` oder ~~~, auch länger oder eingerückt), **fett**, *kursiv*, `code` und [Text](URL).
+// Codeblöcke (``` oder ~~~, auch länger oder eingerückt), **fett**, *kursiv*, `code`, [Text](URL) und Adressen im Text (werden von selbst zu Links).
 // ``renderMarkdownInto`` gleicht eine schon angezeigte Antwort mit dem neuen Stand ab, statt sie neu zu bauen
 // (beim Streamen bleiben Knöpfe, Auswahl und Bildlaufposition erhalten).
 (function () {
   const SAFE_URL = /^(https?:|mailto:)/i;
   const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-  const INLINE = /(``[^\n]+?``)|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*\*)|(\[[^\]\n]+\]\([^)\s]+\))/;
+  // Adressen im Text (ohne Markdown-Klammern) werden von selbst zu Links: http(s)://… und www.…
+  const BARE_URL = "\\b(?:https?:\\/\\/|www\\.)[^\\s<>\"'`]+";
+  const INLINE = new RegExp(
+    "(``[^\\n]+?``)|(`[^`\\n]+`)|(\\*\\*[^*\\n]+\\*\\*)|(\\*[^*\\s][^*\\n]*\\*)|(\\[[^\\]\\n]+\\]\\([^)\\s]+\\))|(" + BARE_URL + ")",
+  );
+  const PLAIN_INLINE = new RegExp("(" + BARE_URL + ")");
+  const BRACKETS = { ")": "(", "]": "[", "}": "{" };
+
+  // Satzzeichen am Ende gehören nicht zur Adresse („…siehe https://a.de/x.“); eine schließende Klammer nur, wenn sie eine öffnende in der Adresse hat.
+  function trimUrl(raw) {
+    let url = raw;
+    while (url.length > 8) {
+      const last = url.slice(-1);
+      if (".,;:!?".includes(last)) { url = url.slice(0, -1); continue; }
+      const open = BRACKETS[last];
+      if (open && url.split(last).length > url.split(open).length) { url = url.slice(0, -1); continue; }
+      break;
+    }
+    return url;
+  }
+
+  function autoLink(url, parent) {
+    const a = document.createElement("a");
+    a.href = /^www\./i.test(url) ? "https://" + url : url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.className = "auto-link";
+    a.textContent = url;
+    parent.append(a);
+  }
   const LI = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
   const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
   const FENCE = /^(\s*)(`{3,}|~{3,})(.*)$/;
 
   // Der Nur-Text-Modus (``plain``) ist für eigene Nachrichten: dort gibt es nur Listen, sonst bleibt alles, wie getippt.
   function inline(text, parent, plain) {
-    if (plain) { parent.append(text); return; }
     let rest = text;
     while (rest) {
-      const m = INLINE.exec(rest);
+      const m = (plain ? PLAIN_INLINE : INLINE).exec(rest);
       if (!m) { parent.append(rest); return; }
       if (m.index) parent.append(rest.slice(0, m.index));
-      const tok = m[0];
-      if (m[1]) {
+      let tok = m[0];
+      if (plain || m[6]) {
+        tok = trimUrl(tok);
+        if (/^(https?:\/\/|www\.)$/i.test(tok)) parent.append(tok); // nur der Anfang einer Adresse: kein Link
+        else autoLink(tok, parent);
+      } else if (m[1]) {
         const el = document.createElement("code");
         el.textContent = tok.slice(2, -2).trim();
         parent.append(el);
@@ -376,6 +408,13 @@
     else container.replaceChildren(fresh);
   }
 
+  // Eigene Nachrichten bleiben Nur-Text (wie getippt); nur Adressen darin werden zu Links.
+  function linkifyInto(el, text) {
+    el.replaceChildren();
+    inline(text, el, true);
+  }
+
   window.renderMarkdown = render;
   window.renderMarkdownInto = renderInto;
+  window.linkifyInto = linkifyInto;
 })();

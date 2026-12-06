@@ -659,6 +659,8 @@ def _attachments(raw: str | None) -> list[dict[str, Any]]:
         entry = {"name": str(i.get("name", "Datei")), "kind": str(i.get("kind", "text")), "size": int(i.get("size", 0))}
         if i.get("pasted") and isinstance(i.get("text"), str):  # eingefügter Text bleibt im Chat (siehe attachments.Attachment.meta)
             entry.update(pasted=True, text=i["text"])
+        if _FILE_ID.fullmatch(str(i.get("file_id", ""))):  # abgelegte Kopie eines Bildes (outfiles): so bleibt es im Chat sichtbar
+            entry["file_id"] = str(i["file_id"])
         out.append(entry)
     return out
 
@@ -3048,6 +3050,30 @@ class Store:
             )
         return {"id": cur.lastrowid, "role": role, "content": content, "created_at": now}
 
+    def message_link_files(self, profile_id: str, chat_id: str, message_id: int, ids: dict[int, str]) -> bool:
+        """Abgelegte Kopien (Kennungen aus ``outfiles``) bei den Anhängen einer Nutzernachricht vermerken, je Position des Anhangs.
+
+        So zeigt der Chat angehängte Bilder auch nach dem Neuladen, solange die Kopie aufbewahrt wird (Option ``images.keep_days``)."""
+        _require(profile_id)
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT attachments FROM messages WHERE id = ? AND chat_id = ? AND profile_id = ? AND role = 'user'", (message_id, chat_id, profile_id)
+            ).fetchone()
+            if not row or not row["attachments"]:
+                return False
+            try:
+                items = json.loads(row["attachments"])
+            except ValueError:
+                return False
+            changed = False
+            for index, file_id in ids.items():
+                if 0 <= index < len(items) and isinstance(items[index], dict) and _FILE_ID.fullmatch(str(file_id)):
+                    items[index]["file_id"] = str(file_id)
+                    changed = True
+            if changed:
+                self._conn.execute("UPDATE messages SET attachments = ? WHERE id = ?", (json.dumps(items, ensure_ascii=False), message_id))
+        return changed
+
     # --- Artefakte: eigenständige Ergebnisse (Seite, Grafik, Dokument, Code) mit Versionen ---------------------------------
 
     ARTIFACT_VERSIONS_MAX = 50
@@ -3513,11 +3539,54 @@ class Store:
                 state = self._versions_state(profile_id, chat_id)
             if state:
                 messages[-1]["variant"] = state  # Fassungen der letzten Antwort: {index, total}
-        self._mark_files(profile_id, messages)
+        self._mark_files(profile_id, messages, chat_id)
         return messages
 
-    def _mark_files(self, profile_id: str, messages: list[dict[str, Any]]) -> None:
+    def _mark_attached_images(self, profile_id: str, chat_id: str, messages: list[dict[str, Any]]) -> None:
+        """Angehängte Bilder in Nutzernachrichten: ``file_id`` der abgelegten Kopie, ``gone`` wenn sie abgelaufen oder gelöscht ist.
+
+        Nachrichten aus der Zeit vor der Verknüpfung (0.70.3) kennen keine Kennung: Ihre Bilder werden über den Namen einer in diesem Chat
+        angehängten Kopie gefunden, die kurz nach der Nachricht abgelegt wurde (soweit sie noch aufbewahrt wird)."""
+        pending = [(m, a) for m in messages if m["role"] == "user" for a in m["attachments"] if a["kind"] == "image"]
+        if not pending:
+            return
+        with self._lock:
+            alive = {
+                r["id"]: dict(r) for r in self._conn.execute(
+                    "SELECT id, name, created_at FROM outfiles WHERE profile_id = ? AND chat_id = ? AND origin = 'attached' AND mime LIKE 'image/%' AND expires_at > ?",
+                    (profile_id, chat_id, _now()),
+                )
+            }
+        linked = {a["file_id"] for _m, a in pending if a.get("file_id")}
+        free = [f for f in alive.values() if f["id"] not in linked]
+
+        def stamp(value: str) -> float | None:
+            try:
+                return datetime.fromisoformat(value).timestamp()
+            except ValueError:
+                return None
+
+        for m, att in pending:
+            if att.get("file_id"):
+                att["gone"] = att["file_id"] not in alive or not self._outfile_path(att["file_id"]).is_file()
+                continue
+            sent = stamp(m["created_at"])
+            best = None
+            for f in free:
+                made = stamp(f["created_at"])
+                if f["name"] != att["name"] or sent is None or made is None or not 0 <= made - sent <= 300:
+                    continue
+                if best is None or made < stamp(best["created_at"]):
+                    best = f
+            if best is not None:
+                free.remove(best)
+                if self._outfile_path(best["id"]).is_file():
+                    att["file_id"] = best["id"]
+
+    def _mark_files(self, profile_id: str, messages: list[dict[str, Any]], chat_id: str | None = None) -> None:
         """Bei Dateikarten vermerken, ob die Datei noch abrufbar ist (``gone``: abgelaufen oder gelöscht)."""
+        if chat_id:
+            self._mark_attached_images(profile_id, chat_id, messages)
         wanted = {t["file"]["id"] for m in messages for t in m["tools"] if "file" in t}
         if not wanted:
             return

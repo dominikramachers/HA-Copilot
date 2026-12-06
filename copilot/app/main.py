@@ -3373,10 +3373,15 @@ def register_chat_routes(
         images_enabled = settings.files_enabled and settings.images_enabled and not spoken
         stored_files: list[str] = []
         skipped_files: list[str] = []
-        if files and (files_kept or images_enabled):
+        if files and settings.files_enabled:
+            # Bilder des Nutzers bleiben im Chat sichtbar (so lange wie die der KI, images.keep_days), auch ohne Bilderzeugung
+            file_ids: dict[int, str] = {}
             stored_files, skipped_files = await asyncio.to_thread(
-                filelib.persist, store, profile.id, chat_id, files, settings.files_keep_days, MAX_PROFILE_BYTES, images_enabled, files_kept
+                filelib.persist, store, profile.id, chat_id, files, settings.files_keep_days, MAX_PROFILE_BYTES, images_enabled, files_kept,
+                display_images=True, ids=file_ids,
             )
+            if file_ids:
+                await asyncio.to_thread(store.message_link_files, profile.id, chat_id, question["id"], file_ids)
         image_names = {f.name for f in files if f.kind == "image"}
 
         specs = []
