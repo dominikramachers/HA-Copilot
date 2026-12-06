@@ -1,13 +1,13 @@
-name: Veröffentlichen
+name: Create Release
 
-# Ein Klick statt vieler Schritte: Actions → „Veröffentlichen“ → „Run workflow“ (auf main). Der Workflow
+# Ein Klick statt vieler Schritte: Actions → „Create Release“ → „Run workflow“ (auf main). Der Workflow
 #   1. wählt die Version (eingetragen oder automatisch die nächste) und trägt sie über tools/release.py in config.yaml, DOCS.md,
 #      CHANGELOG.md und news.json ein (die offenen Änderungen stehen bis dahin unter „Unveröffentlicht“),
 #   2. legt diesen Stand als Commit auf main ab,
 #   3. legt das GitHub-Release v<Version> auf genau diesem Commit an (Beschreibung = Abschnitt aus dem Changelog),
 #   4. baut, signiert und hängt den Server-Agenten an das Release (release-agent.yml).
 # Danach ist das Add-on in Home Assistant aktualisierbar. Einmalige Einrichtung (Geheimnis RELEASE_TOKEN): SECURITY.md,
-# Abschnitt „Veröffentlichen mit einem Klick“.
+# Abschnitt „Release mit einem Klick“.
 
 on:
   workflow_dispatch:
@@ -51,7 +51,7 @@ jobs:
             exit 1
           fi
           if [ -z "$RELEASE_TOKEN" ]; then
-            echo "::error::Das Secret RELEASE_TOKEN fehlt. main ist geschützt; der Workflow braucht einen Token des Besitzers, um die Version dort einzutragen. Einrichtung: SECURITY.md, Abschnitt 'Veröffentlichen mit einem Klick'."
+            echo "::error::Das Secret RELEASE_TOKEN fehlt. main ist geschützt; der Workflow braucht einen Token des Besitzers, um die Version dort einzutragen. Einrichtung: SECURITY.md, Abschnitt 'Release mit einem Klick'."
             exit 1
           fi
 

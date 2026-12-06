@@ -8,7 +8,7 @@ in ``copilot/app/news-next.json`` (Neuerungen in einfacher Sprache). Beim Veröf
     python tools/release.py 0.71.0 --check      zeigt nur, was passieren würde
     python tools/release.py --bump patch --print-version   gibt nur die nächste Nummer aus
 
-Im Normalfall ruft das der GitHub-Workflow „Veröffentlichen“ (``.github/workflows/release.yml``) auf; mit ``--fallback-news``
+Im Normalfall ruft das der GitHub-Workflow „Create Release“ (``.github/workflows/release.yml``) auf; mit ``--fallback-news``
 ersetzt er eine leere ``news-next.json`` durch einen allgemeinen Eintrag. Von Hand: danach committen, mergen und unter dem Tag
 ``v0.71.0`` veröffentlichen (der Tag muss zu ``version`` in ``copilot/config.yaml`` passen, sonst signiert „Agent signieren“ nicht).
 """
