@@ -4905,6 +4905,18 @@ function openImage(file, group = [file]) {
           img.src = url || f.thumb;
           img.draggable = false;
           stage.prepend(img);
+        } else if (f.file_id && !f.gone) {
+          // Nach dem Neuladen liegt das Bild nur noch auf dem Server (Kopie im Chat, Aufbewahrung wie bei Bildern der KI)
+          const img = node("img", "image-view");
+          img.alt = f.name;
+          img.draggable = false;
+          stage.prepend(img);
+          imageUrl({ id: f.file_id }).then(
+            (src) => { if (img.isConnected) img.src = src; },
+            () => { if (img.isConnected) img.replaceWith(node("p", "image-gone", tr("Das Bild ist nicht mehr verfügbar."))); },
+          );
+        } else if (f.file_id) {
+          stage.prepend(node("p", "image-gone", tr("Das Bild ist nicht mehr verfügbar.")));
         } else {
           stage.prepend(node("p", "image-gone", tr("Das Bild liegt nicht mehr vor. Es wurde nur für die Antwort der KI verwendet.")));
         }
@@ -4967,6 +4979,10 @@ function attachCard(file, { onEdit = null, onRemove = null, group = null } = {})
     const pic = node("div", "paste-pic");
     if (file.thumb) pic.style.backgroundImage = `url("${file.thumb}")`;
     else pic.append(icon("picture"));
+    if (!file.thumb && file.file_id && !file.gone) {
+      // geladener Chat: Das Bild kommt aus der Kopie auf dem Server
+      imageUrl({ id: file.file_id }).then((src) => { pic.style.backgroundImage = `url("${src}")`; pic.replaceChildren(); }, () => {});
+    }
     card.append(pic);
   } else {
     const info = node("div", "paste-file");
@@ -6448,13 +6464,13 @@ function userMessage(text, files = [], meta = {}) {
     cite.append(icon("quote"), node("span", "msg-quote-text", quote));
     const part = node("div", "msg-text");
     if (hasListLines(body)) { part.classList.add("has-list"); part.append(window.renderMarkdown(body, { plain: true })); } // auch mit Zitat als Liste
-    else part.textContent = body;
+    else window.linkifyInto(part, body);
     bubble.append(cite, part);
   } else if (hasListLines(text)) {
     bubble.classList.add("has-list"); // Stichpunkte werden als Liste mit Einrückung dargestellt, sonst bleibt der Text, wie getippt
     bubble.append(window.renderMarkdown(text, { plain: true }));
   } else {
-    bubble.textContent = text;
+    window.linkifyInto(bubble, text); // Text, wie getippt; Adressen darin sind anklickbar
   }
   bubble.hidden = !text.trim(); // nur Anhang ohne weiteren Text
   const bar = node("div", "msg-meta");
@@ -6477,8 +6493,8 @@ function userMessage(text, files = [], meta = {}) {
   group.addEventListener("pointerenter", refresh);
   group.addEventListener("focusin", refresh);
   // Touchscreen: Antippen blendet die Leiste ein oder aus (es gibt kein Darüberfahren).
-  bubble.addEventListener("click", () => {
-    if (!window.matchMedia("(hover: none)").matches || window.getSelection()?.toString()) return;
+  bubble.addEventListener("click", (event) => {
+    if (!window.matchMedia("(hover: none)").matches || window.getSelection()?.toString() || event.target.closest("a")) return;
     refresh();
     group.classList.toggle("show-meta");
   });
@@ -9226,7 +9242,7 @@ async function openSharedChat(id) {
       const thread = node("div", "share-thread");
       for (const m of chat.messages) {
         const el = node("div", `msg ${m.role === "user" ? "user" : "assistant"}`);
-        if (m.role === "user") el.textContent = m.content; else el.append(window.renderMarkdown(m.content));
+        if (m.role === "user") window.linkifyInto(el, m.content); else el.append(window.renderMarkdown(m.content));
         thread.append(el);
       }
       body.append(thread, node("p", "mem-hint", tr("Die Kopie ist ein eigener Chat von dir. Aktionen darin fragen immer erst nach, weil der Inhalt von jemand anderem stammt.")));
@@ -10401,7 +10417,7 @@ function usageAllBlock(alive) {
   return box;
 }
 
-// Meldungen aufs Handy: an/aus und auf welchen Geräten (Home-Assistant-App). Die Meldung kommt nur, wenn eine Antwort ungelesen bleibt.
+// Meldungen aufs Handy: an/aus und auf welchen Geräten (Home-Assistant-App). Die Meldung kommt nur, wenn eine Antwort ungelesen bleibt oder eine Rückfrage wartet.
 function notifyPanel(body, alive) {
   const box = node("div", "notify-box");
   body.append(box);
@@ -10421,7 +10437,7 @@ function notifyPanel(body, alive) {
     const parts = [];
     const row = node("div", "set-row");
     const text = node("div", "set-row-text");
-    text.append(node("b", "", tr("Meldungen aufs Handy")), node("span", "", tr("Wenn du eine Antwort nicht liest, melde ich mich nach etwa {0} Sekunden. Ist der Chat auf einem deiner Geräte offen, bleibt es still. Sobald du ihn liest, verschwindet die Meldung wieder.", data.delay)));
+    text.append(node("b", "", tr("Meldungen aufs Handy")), node("span", "", tr("Wenn du eine Antwort nicht liest oder ich dir eine Rückfrage stelle, melde ich mich nach etwa {0} Sekunden. Ist der Chat auf einem deiner Geräte offen, bleibt es still. Sobald du ihn liest oder die Rückfrage beantwortest, verschwindet die Meldung wieder.", data.delay)));
     const toggle = node("button", "sched-switch");
     toggle.type = "button";
     toggle.setAttribute("role", "switch");

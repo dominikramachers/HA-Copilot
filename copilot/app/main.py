@@ -3309,6 +3309,11 @@ def register_chat_routes(
             if first_exchange:
                 store.replace_title_if(profile.id, chat_id, provisional, chat.get("title") or default_title())
 
+        def notify_waiting(text: str, future: asyncio.Future) -> None:
+            """Eine Rückfrage wartet: aufs Handy melden, wenn die Person den Chat nicht ansieht (nie im Inkognito-Chat)."""
+            if not incognito:
+                notifier.spawn_question(profile, chat_id, text, lambda: not future.done())
+
         async def ask_about(topic: str, label: str, details: str, offer_chat: bool, extra: dict | None = None) -> str:
             """Rückfrage an die Person: wartet, bis im Chat Zulassen oder Ablehnen gedrückt wurde (topic: ha, memory, github, server …).
 
@@ -3320,6 +3325,7 @@ def register_chat_routes(
             future: asyncio.Future = asyncio.get_running_loop().create_future()
             run.pending[aid] = future
             run.push({"type": "approval", "id": aid, "label": label, "details": details, "chat_ok": offer_chat, "topic": topic, **(extra or {})})
+            notify_waiting(tr("Wartet auf deine Freigabe: {label}", label=label), future)
             try:
                 return await asyncio.wait_for(future, APPROVAL_TIMEOUT)
             except TimeoutError:
@@ -3327,6 +3333,7 @@ def register_chat_routes(
             finally:
                 run.pending.pop(aid, None)
                 run.push({"type": "approval_done", "id": aid})
+                notifier.spawn_clear_question(profile.id, chat_id)
 
         async def ask(label: str, details: str, offer_chat: bool) -> str:
             return await ask_about("ha", label, details, offer_chat)
@@ -3341,6 +3348,10 @@ def register_chat_routes(
             run.pending[aid] = future
             run.question_ids.add(aid)
             run.push({"type": "question", "id": aid, "questions": questions})
+            asked = tr("Rückfrage: {question}", question=str(questions[0].get("question", "")))
+            if len(questions) > 1:
+                asked += " " + tr("(und {n} weitere)", n=len(questions) - 1)
+            notify_waiting(asked, future)
             try:
                 answer = await asyncio.wait_for(future, APPROVAL_TIMEOUT)
                 return answer if isinstance(answer, dict) else None
@@ -3350,6 +3361,7 @@ def register_chat_routes(
                 run.pending.pop(aid, None)
                 run.question_ids.discard(aid)
                 run.push({"type": "question_done", "id": aid})
+                notifier.spawn_clear_question(profile.id, chat_id)
 
         async def ask_memory(label: str, details: str, offer_chat: bool) -> str:
             return await ask_about("memory", label, details, offer_chat)
@@ -3373,10 +3385,15 @@ def register_chat_routes(
         images_enabled = settings.files_enabled and settings.images_enabled and not spoken
         stored_files: list[str] = []
         skipped_files: list[str] = []
-        if files and (files_kept or images_enabled):
+        if files and settings.files_enabled:
+            # Bilder des Nutzers bleiben im Chat sichtbar (so lange wie die der KI, images.keep_days), auch ohne Bilderzeugung
+            file_ids: dict[int, str] = {}
             stored_files, skipped_files = await asyncio.to_thread(
-                filelib.persist, store, profile.id, chat_id, files, settings.files_keep_days, MAX_PROFILE_BYTES, images_enabled, files_kept
+                filelib.persist, store, profile.id, chat_id, files, settings.files_keep_days, MAX_PROFILE_BYTES, images_enabled, files_kept,
+                display_images=True, ids=file_ids,
             )
+            if file_ids:
+                await asyncio.to_thread(store.message_link_files, profile.id, chat_id, question["id"], file_ids)
         image_names = {f.name for f in files if f.kind == "image"}
 
         specs = []

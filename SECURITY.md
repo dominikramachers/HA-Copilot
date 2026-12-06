@@ -30,8 +30,20 @@ Die Agenten für Linux-Server werden beim Veröffentlichen eines Releases vom Wo
 2. Öffentlichen Schlüssel ausgeben: `openssl pkey -in agent-signing.pem -pubout -outform DER | tail -c 32 | base64`. Das Ergebnis (eine Zeile) kommt in die Datei `copilot/agent/update_key.pub` und per Pull Request ins Repository.
 3. Privaten Schlüssel eintragen: GitHub → Settings → Secrets and variables → Actions → New repository secret, Name `AGENT_SIGNING_KEY`, Wert ist der **gesamte Inhalt** von `agent-signing.pem`.
 4. Die Datei `agent-signing.pem` an einem sicheren Ort sichern (Passwortmanager) und vom Rechner löschen. Nie ins Repository legen.
-5. Ablauf je Release: Release veröffentlichen, warten bis der Workflow „Agent signieren“ grün ist (er hängt die Programme, `.sig`-Dateien und `SHA256SUMS` an das Release), **erst danach** das Add-on aktualisieren. Wer früher aktualisiert, bekommt unsignierte Programme; ein Agent mit `update_key` lehnt solche Aktualisierungen ab (sicher, aber ohne Update). Der Workflow lässt sich über „Run workflow“ mit dem Tag nachholen.
+5. Ablauf je Release: Workflow „Veröffentlichen“ starten (siehe unten „Veröffentlichen mit einem Klick“; er legt das Release an und signiert gleich danach). Legst du ein Release stattdessen von Hand an (Tag muss zu `version` in `copilot/config.yaml` passen), dann warten bis der Workflow „Agent signieren“ grün ist (er hängt die Programme, `.sig`-Dateien und `SHA256SUMS` an das Release), **erst danach** das Add-on aktualisieren. Wer früher aktualisiert, bekommt unsignierte Programme; ein Agent mit `update_key` lehnt solche Aktualisierungen ab (sicher, aber ohne Update). Der Workflow lässt sich über „Run workflow“ mit dem Tag nachholen.
 6. Bestehende Server bekommen den `update_key` erst, wenn auf ihnen ein frisch erzeugtes Installationsskript läuft (die Richtlinie liegt lokal und wird nie vom Hub geändert). Bereits gesetzte Werte bleiben dabei unverändert.
+
+## Veröffentlichen mit einem Klick (einmalige Einrichtung)
+
+Pull Requests tragen keine Version. Beim Veröffentlichen übernimmt der Workflow `.github/workflows/release.yml` („Veröffentlichen“) alles: Version in `config.yaml`, Doku-Stand, Changelog und „Das ist neu“ eintragen (`tools/release.py`), auf `main` ablegen, das GitHub-Release `v<Version>` auf genau diesem Stand anlegen und den Agenten signieren. Du startest ihn unter **Actions → Veröffentlichen → Run workflow** (Branch `main`); die Version trägst du ein (z. B. `0.71.0`) oder lässt das Feld leer und wählst, wie weit hochgezählt wird (`patch`, `minor`, `major`).
+
+`main` ist durch ein Regelwerk geschützt (Pull Request und Prüfungen sind Pflicht, nur Administratoren dürfen umgehen), und die Tags `v*` lassen sich weder ändern noch löschen. Der Standard-Token eines Workflows darf deshalb nicht nach `main` schreiben. Der Workflow nutzt einen Token **des Besitzers**:
+
+1. GitHub → Settings (dein Profil) → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token. Name z. B. `HA-Copilot Release`, Ablauf nach Wunsch (z. B. 1 Jahr), Repository access: **Only select repositories** → `HA-Copilot`. Repository permissions: **Contents: Read and write**. Sonst nichts.
+2. Im Repository: Settings → Secrets and variables → Actions → New repository secret, Name `RELEASE_TOKEN`, Wert ist der Token.
+3. Läuft der Token ab, schlägt der Workflow mit einer Meldung fehl; dann einen neuen erzeugen und das Secret ersetzen.
+
+Der Token kann nur dieses Repository ändern; wer Schreibrechte auf Workflows hat, kann ihn mit einem eigenen Workflow allerdings auslesen. Gib Schreibrechte deshalb nur Personen, denen du auch das Veröffentlichen zutraust. Fehlt das Secret, bricht der Workflow gleich zu Beginn mit einer Anleitung ab und ändert nichts. Schlägt nur das Signieren fehl, nach der Ursache **Actions → Agent signieren → Run workflow** mit dem Tag (z. B. `v0.71.0`) starten; Version und Release bleiben bestehen.
 
 Geht der private Schlüssel verloren oder wird er bekannt, muss ein neuer erzeugt und auf allen Servern mit `update_key` der Eintrag in `/etc/copilot-agent/policy` ersetzt werden (Skript erneut ausführen reicht nicht, weil vorhandene Werte bleiben).
 

@@ -217,6 +217,7 @@ html:has(.app), body:has(.app) { overflow: hidden; overscroll-behavior: none; }
   white-space: pre-wrap;
 }
 .msg.user[hidden] { display: none; }
+.msg.user a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .msg.user.has-list, .msg.user .msg-text.has-list { white-space: normal; }
 .msg.user.has-list p, .msg.user .msg-text.has-list p { margin: 0; white-space: pre-wrap; }
 .msg.user.has-list p + ul, .msg.user.has-list p + ol, .msg.user .msg-text.has-list p + ul, .msg.user .msg-text.has-list p + ol { margin-top: .35em; }

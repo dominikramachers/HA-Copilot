@@ -203,34 +203,49 @@ EDIT_MAX_BYTES = 25 * 1024 * 1024  # größere Anhänge werden nicht für das Be
 
 def persist(
     store, profile_id: str, chat_id: str, files: list[Attachment], keep_days: int, max_usage: int,
-    keep_images: bool = False, keep_files: bool = True,
+    keep_images: bool = False, keep_files: bool = True, display_images: bool = False, ids: dict[int, str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Originale der Anhänge für diesen Chat ablegen, damit die KI sie später lesen und bearbeiten kann.
 
     Liefert (abgelegte Namen, nicht abgelegte mit Grund). Bilder sieht die KI direkt in der Nachricht; sie werden nur
-    abgelegt (``keep_images``), damit sie als Vorlage für ein neues Bild dienen können. ``keep_files``: Dokumente ablegen."""
+    abgelegt (``keep_images``), damit sie als Vorlage für ein neues Bild dienen können. ``keep_files``: Dokumente ablegen.
+
+    ``display_images``: Bilder auch dann ablegen, wenn die KI sie nicht bearbeiten soll, damit sie im Chat sichtbar bleiben (so lange wie
+    die Bilder der KI, Option ``images.keep_days``). Für die KI ändert sich nichts: Sie gelten weiter als „ansehen ja, bearbeiten nein“,
+    und Fehler beim Ablegen betreffen nur die Anzeige und stehen nicht in den Gründen. ``ids``: Hier trägt die Funktion je Anhang (Position in ``files``) die Kennung der abgelegten Datei ein."""
     from .outbox import media_type
 
     stored: list[str] = []
     skipped: list[str] = []
-    for att in files:
+    for index, att in enumerate(files):
+        for_ai = True  # Eintrag in ``stored``/``skipped``: nur, was die KI betrifft
         if att.kind == "image":
-            raw, mime = (att.data, att.media_type) if keep_images else (None, "")
-            if raw is None:
+            for_ai = keep_images
+            if not keep_images:
                 skipped.append(f"{att.name} (Bild: ansehen ja, bearbeiten nein)")
-                continue
+                if not display_images:
+                    continue
+            raw, mime = att.data, att.media_type
         else:
             if not keep_files:
                 continue
             raw, mime = editable_bytes(att), media_type(att.name)
         if len(raw) > EDIT_MAX_BYTES:
-            skipped.append(f"{att.name} (zu groß zum Bearbeiten, über {EDIT_MAX_BYTES // 1024 // 1024} MB)")
+            if for_ai:
+                skipped.append(f"{att.name} (zu groß zum Bearbeiten, über {EDIT_MAX_BYTES // 1024 // 1024} MB)")
         elif store.outfile_usage(profile_id) + len(raw) > max_usage:
-            skipped.append(f"{att.name} (Speicher für Dateien voll)")
-        elif store.outfile_add(profile_id, chat_id, att.name, mime, raw, keep_days, "attached") is None:
-            skipped.append(f"{att.name} (Chat nicht gefunden)")
+            if for_ai:
+                skipped.append(f"{att.name} (Speicher für Dateien voll)")
         else:
-            stored.append(att.name)
+            meta = store.outfile_add(profile_id, chat_id, att.name, mime, raw, keep_days, "attached")
+            if meta is None:
+                if for_ai:
+                    skipped.append(f"{att.name} (Chat nicht gefunden)")
+                continue
+            if ids is not None:
+                ids[index] = meta["id"]
+            if for_ai:
+                stored.append(att.name)
     return stored, skipped
 
 
