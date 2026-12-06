@@ -1,0 +1,104 @@
+name: Veröffentlichen
+
+# Ein Klick statt vieler Schritte: Actions → „Veröffentlichen“ → „Run workflow“ (auf main). Der Workflow
+#   1. wählt die Version (eingetragen oder automatisch die nächste) und trägt sie über tools/release.py in config.yaml, DOCS.md,
+#      CHANGELOG.md und news.json ein (die offenen Änderungen stehen bis dahin unter „Unveröffentlicht“),
+#   2. legt diesen Stand als Commit auf main ab,
+#   3. legt das GitHub-Release v<Version> auf genau diesem Commit an (Beschreibung = Abschnitt aus dem Changelog),
+#   4. baut, signiert und hängt den Server-Agenten an das Release (release-agent.yml).
+# Danach ist das Add-on in Home Assistant aktualisierbar. Einmalige Einrichtung (Geheimnis RELEASE_TOKEN): SECURITY.md,
+# Abschnitt „Veröffentlichen mit einem Klick“.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, z. B. 0.71.0 (leer lassen: automatisch die nächste Nummer)"
+        required: false
+        type: string
+      increase:
+        description: "Nur wenn keine Version eingetragen ist: wie weit hochzählen"
+        required: false
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Version eintragen und Release anlegen
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    env:
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+      INPUT_VERSION: ${{ inputs.version }}
+      INPUT_INCREASE: ${{ inputs.increase }}
+    steps:
+      - name: Voraussetzungen prüfen
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Der Workflow muss auf main gestartet werden (Run workflow → Branch: main), nicht auf $GITHUB_REF."
+            exit 1
+          fi
+          if [ -z "$RELEASE_TOKEN" ]; then
+            echo "::error::Das Secret RELEASE_TOKEN fehlt. main ist geschützt; der Workflow braucht einen Token des Besitzers, um die Version dort einzutragen. Einrichtung: SECURITY.md, Abschnitt 'Veröffentlichen mit einem Klick'."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Version eintragen
+        id: tag
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+            python3 tools/release.py "$VERSION" --fallback-news
+          else
+            VERSION=$(python3 tools/release.py --bump "$INPUT_INCREASE" --print-version)
+            python3 tools/release.py --bump "$INPUT_INCREASE" --fallback-news
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          awk -v h="## $VERSION" '$0 == h { found = 1; next } /^## / { found = 0 } found' copilot/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          [ -s "$RUNNER_TEMP/notes.md" ] || echo "Version $VERSION" > "$RUNNER_TEMP/notes.md"
+
+      - name: Auf main ablegen
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add copilot/config.yaml copilot/CHANGELOG.md copilot/DOCS.md copilot/app/news.json copilot/app/news-next.json
+          git commit -m "Version $VERSION"
+          git push origin HEAD:main
+
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }} # bewusst nicht der RELEASE_TOKEN: Das Signieren läuft unten im selben Lauf, nicht ein zweites Mal über das Release-Ereignis
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
+  sign:
+    name: Agent signieren
+    needs: prepare
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-agent.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
