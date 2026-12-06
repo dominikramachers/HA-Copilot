@@ -2,15 +2,15 @@
 
 Das Add-on liegt in `copilot/` (FastAPI, Vanilla-JS, SQLite). Tests: `cd copilot && python -m pytest -q`. Arbeit über Feature-Branch und Pull Request; gemergt und veröffentlicht wird vom Besitzer.
 
-## Pull Requests sind nicht an Versionen gebunden
-- **Kein Versionsbezug im Namen:** Weder Titel noch Branch-Name noch Tag eines Pull Requests nennen eine Version (also nicht „0.70.3: …“, nicht `…-0703`). Der Titel beschreibt, was sich ändert.
-- **Neue Arbeit fließt in den nächsten Pull Request:** Vor jedem Push den Stand auf GitHub prüfen (offene PRs, Merge-Status, letzte Veröffentlichung). Ist ein Pull Request offen und noch nicht gemergt, kommt die neue Änderung auf seinen Branch und in seine Beschreibung. Ein neuer Pull Request nur, wenn keiner offen ist, und dann auf dem aktuellen `main`; bestehende PRs werden nie geschlossen. So gibt es keine Merge-Konflikte.
-- **Die Versionspflege bleibt im Pull Request**, denn das Release liest `version:` aus `copilot/config.yaml`, und die Tests verlangen, dass der erste Eintrag in `news.json` zur Version in `config.yaml` passt. Gehört eine Änderung zu einem offenen, unveröffentlichten Pull Request, ergänzt sie dessen Abschnitt in `CHANGELOG.md` und dessen Eintrag in `news.json`, statt die Version noch einmal hochzuzählen. Erst wenn der Besitzer gemergt und veröffentlicht hat, zählt die nächste Änderung hoch.
+## Pull Requests tragen keine Version
+Die Versionsnummer wählt der Besitzer beim Veröffentlichen. Ein Pull Request enthält deshalb **nirgends** eine Version: nicht im Titel, im Branch-Namen, im Tag, in der Beschreibung, im Commit, in `config.yaml`, im Changelog, in der Doku oder in Code-Kommentaren („ab 0.71.0“, „seit 0.70.3“ usw. gibt es nicht).
+- **Neue Arbeit fließt in den offenen Pull Request:** Vor jedem Push den Stand auf GitHub prüfen (offene PRs, Merge-Status, letzte Veröffentlichung). Ist ein Pull Request offen und noch nicht gemergt, kommt die neue Änderung auf seinen Branch und in seine Beschreibung. Ein neuer Pull Request nur, wenn keiner offen ist, dann auf dem aktuellen `main`. Bestehende PRs werden nie geschlossen. So gibt es keine Merge-Konflikte.
+- **Nicht anfassen:** `version` in `copilot/config.yaml` und `**Stand: …**` in `copilot/DOCS.md` bleiben auf der letzten Veröffentlichung.
+- **Veröffentlichen (Besitzer):** `python tools/release.py <Version>` (mit `--check` nur ansehen) trägt die gewählte Version in `config.yaml`, `DOCS.md` (Stand), `CHANGELOG.md` und `news.json` ein. Danach committen, mergen und unter dem Tag `v<Version>` veröffentlichen; der Tag muss zu `version` in `config.yaml` passen, sonst signiert `release-agent.yml` nicht.
 
-## Jede Änderung ist ein Release
-Für jede Änderung, die Nutzer bemerken, gehören zusammen und werden im selben Pull Request angepasst (liegt schon ein offener, unveröffentlichter Pull Request mit einer neuen Version vor, gilt dessen Version weiter, siehe oben):
-1. `copilot/config.yaml` (`version`) hochzählen.
-2. `copilot/CHANGELOG.md`: neuer Abschnitt `## <Version>` (ausführlich, darf technisch sein).
-3. `copilot/DOCS.md`: `**Stand: <Version>.**`; passende Abschnitte und `docs/funktionen.md` nachziehen.
-4. **`copilot/app/news.json`: Eintrag für dieselbe Version** (neueste zuerst), `de` und `en`, in einfacher Sprache aus Sicht der KI („Ich kann jetzt …“), ohne Technik, Titel höchstens 40 und Text höchstens 220 Zeichen. Daraus entsteht das Fenster „Das ist neu“, das jede Person nach einem Update einmal sieht. `tests/test_welcome.py` schlägt fehl, wenn der Eintrag fehlt oder Fachwörter enthält.
-5. Neue Texte in `copilot/app/static/*.js` und im Server immer über `tr()` und mit englischer Übersetzung (`app/locales/en-ui.json` bzw. `en.json`); `tests/test_i18n.py` prüft das.
+## Jede sichtbare Änderung gehört in diese Dateien (ohne Version)
+Für jede Änderung, die Nutzer bemerken, im selben Pull Request anpassen:
+1. `copilot/CHANGELOG.md`: Abschnitt `## Unveröffentlicht` (ganz oben; gibt es ihn nicht, anlegen). Ausführlich, darf technisch sein; bei weiteren Änderungen den Abschnitt ergänzen.
+2. `copilot/DOCS.md` (passende Abschnitte) und `docs/funktionen.md` nachziehen, ohne „ab x.y.z“.
+3. **`copilot/app/news-next.json`: Eintrag zur Änderung** (Liste von Einträgen, neueste zuerst), `de` und `en`, in einfacher Sprache aus Sicht der KI („Ich kann jetzt …“), ohne Technik, Titel höchstens 40 und Text höchstens 220 Zeichen. Daraus macht das Release-Skript den Eintrag in `app/news.json` und damit das Fenster „Das ist neu“, das jede Person nach einem Update einmal sieht. `tests/test_welcome.py` prüft Länge und Fachwörter. `news.json` selbst bleibt im Pull Request unberührt.
+4. Neue Texte in `copilot/app/static/*.js` und im Server immer über `tr()` und mit englischer Übersetzung (`app/locales/en-ui.json` bzw. `en.json`); `tests/test_i18n.py` prüft das.

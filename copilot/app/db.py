@@ -3545,7 +3545,7 @@ class Store:
     def _mark_attached_images(self, profile_id: str, chat_id: str, messages: list[dict[str, Any]]) -> None:
         """Angehängte Bilder in Nutzernachrichten: ``file_id`` der abgelegten Kopie, ``gone`` wenn sie abgelaufen oder gelöscht ist.
 
-        Nachrichten aus der Zeit vor der Verknüpfung (0.70.3) kennen keine Kennung: Ihre Bilder werden über den Namen einer in diesem Chat
+        Nachrichten aus der Zeit vor der Verknüpfung kennen keine Kennung: Ihre Bilder werden über den Namen einer in diesem Chat
         angehängten Kopie gefunden, die kurz nach der Nachricht abgelegt wurde (soweit sie noch aufbewahrt wird)."""
         pending = [(m, a) for m in messages if m["role"] == "user" for a in m["attachments"] if a["kind"] == "image"]
         if not pending:

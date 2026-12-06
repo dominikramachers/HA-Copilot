@@ -129,3 +129,14 @@ def test_menu_and_popup_are_wired_in_the_browser_code(path):
     js = (APP / "static" / path).read_text(encoding="utf-8")
     for needle in ("api/welcome/seen", "showWelcome", "openIntro", "openNewsHistory", 'page("guide"', 'page("news"'):
         assert needle in js
+
+
+def test_pending_news_follow_the_same_rules():
+    """app/news-next.json sammelt die Neuerungen noch nicht veröffentlichter Änderungen (ohne Version); das Release-Skript hängt sie unter die gewählte Version."""
+    pending = json.loads((APP / "news-next.json").read_text(encoding="utf-8"))
+    for item in pending:
+        for lang in ("de", "en"):
+            assert 0 < len(item[lang]["title"].strip()) <= 40 and 0 < len(item[lang]["text"].strip()) <= 220, item
+            for field in ("title", "text"):
+                assert not TECHNICAL.search(item[lang][field]), item[lang][field]
+        assert not re.search(r"[äöüÄÖÜß]", item["en"]["title"] + item["en"]["text"])

@@ -112,7 +112,7 @@ def test_send_passes_files_to_backend_and_stores_only_metadata(memory_client, ba
     assert [(a.name, a.kind) for a in call["attachments"]] == [("log.txt", "text"), ("foto.png", "image")]
 
     messages = client.get(f"/api/chats/{chat_id}/messages", headers=as_user(ADM01)).json()
-    # Das Bild liegt seit 0.70.3 als Kopie im Chat (damit es nach dem Neuladen sichtbar bleibt); die Nachricht verweist darauf
+    # Das Bild liegt jetzt als Kopie im Chat (damit es nach dem Neuladen sichtbar bleibt); die Nachricht verweist darauf
     image = messages[0]["attachments"][1]
     assert messages[0]["attachments"][0] == {"name": "log.txt", "kind": "text", "size": len(MARKER)}
     assert {k: v for k, v in image.items() if k not in ("file_id", "gone")} == {"name": "foto.png", "kind": "image", "size": len(PNG)}
