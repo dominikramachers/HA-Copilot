@@ -826,7 +826,7 @@ class ConnectorToolbox:
             return ToolResult(body, images) if images else body
 
         description = f"[{row['name']}] " + (tool.get("description") or title)
-        return ToolSpec(tool_name(connector_id, name), description[:700], tool.get("schema") or {"type": "object"}, handler, level="read" if read_only else "write")
+        return ToolSpec(tool_name(connector_id, name), description[:700], tool.get("schema") or {"type": "object"}, handler, level="read" if read_only else "write", extern=True)
 
     def specs(self) -> list[ToolSpec]:
         out: list[ToolSpec] = []

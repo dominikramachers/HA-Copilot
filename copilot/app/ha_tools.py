@@ -104,6 +104,7 @@ class ToolSpec:
     handler: Callable[[dict[str, Any]], Awaitable[str | ToolResult]]
     level: str = "read"
     big: bool = False  # darf ein sehr großes Ergebnis liefern (Dashboards)
+    extern: bool = False  # Werkzeug eines Konnektors: bei großer Menge lädt Claude es erst bei Bedarf
 
 
 Ask = Callable[[str, str, bool], Awaitable[str]]  # (Zusammenfassung, Einzelheiten, "in diesem Chat immer" anbieten) -> allow | deny | allow_chat

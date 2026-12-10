@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import logging
 import os
 import re
@@ -36,6 +37,19 @@ WEB_TOOL = "WebSearch"  # eingebautes Suchwerkzeug von Claude (läuft bei Anthro
 # Obergrenze für den wiederholten Verlauf (Zeichen). Ältere Nachrichten fallen zuerst weg.
 MAX_HISTORY_CHARS = 120_000
 MAX_TOOL_TURNS = 60  # Standard: Schritte (Werkzeugaufrufe) je Antwort, wenn Werkzeuge erlaubt sind (Option chat.max_turns; 0 = unbegrenzt)
+
+# Konnektoren bringen schnell Hunderte Werkzeuge mit, und jede Definition ginge in jeder Werkzeugrunde wieder mit. Ab dieser
+# Größe lädt Claude sie deshalb erst bei Bedarf (Tool-Suche); die eigenen Werkzeuge des Add-ons bleiben immer geladen.
+DEFER_CHARS = 40_000  # Namen, Beschreibungen und Schemata der Konnektor-Werkzeuge zusammen (etwa 10 000 Token)
+EXTERN_SERVER = "ko"  # so kurz wie „ki“, damit die Werkzeugnamen nicht länger werden
+TOOL_SEARCH = "ToolSearch"
+DEFER_NOTE = (
+    "Die Werkzeuge der verbundenen Dienste (mcp__ko__…) sind nicht vorab geladen, du siehst nur ihre Namen. Brauchst du welche, "
+    "lade sie zuerst mit ToolSearch, möglichst alle benötigten in einem Aufruf (query „select:Name1,Name2“ oder Stichwörter wie "
+    "der Name des Dienstes), und rufe sie dann auf. Lade nichts, was die Aufgabe nicht braucht, und sage nie, ein Dienst könne "
+    "etwas nicht, ohne vorher danach gesucht zu haben."
+)
+DEFER_NOTE_WEB = " Auch die Websuche lädst du so (query „select:WebSearch“)."
 
 NO_TOOLS = (
     "Du hast keine Werkzeuge und keinen Zugriff auf Dateien, Geräte oder das Netzwerk; "
@@ -110,6 +124,13 @@ SUMMARY_PROMPT = (
     "Nachrichten dort ein und gib eine einzige, vollständige Zusammenfassung zurück. Höchstens etwa 5000 Zeichen."
 )
 SUMMARY_MAX = 8000
+
+
+def deferred_tools(tools: list[ToolSpec] | None) -> list[ToolSpec]:
+    """Die Konnektor-Werkzeuge, die erst bei Bedarf geladen werden; leer, solange sie zusammen klein genug sind."""
+    extern = [t for t in tools or [] if t.extern]
+    size = sum(len(t.name) + len(t.description) + len(json.dumps(t.schema, default=str)) for t in extern)
+    return extern if size > DEFER_CHARS else []
 
 
 def compose_system(
@@ -504,9 +525,17 @@ class ClaudeSdkBackend:
 
         extra: dict = {}
         builtin = [WEB_TOOL] if web else []
+        later = deferred_tools(tools)
         if tools:
-            names = [f"mcp__ki__{t.name}" for t in tools]
-            extra = {"mcp_servers": {"ki": self._mcp_server(tools)}, "allowed_tools": names + builtin}
+            direct = [t for t in tools if not (later and t.extern)]
+            servers: dict = {"ki": self._mcp_server(direct)}
+            names = [f"mcp__ki__{t.name}" for t in direct]
+            if later:
+                servers["ki"]["alwaysLoad"] = True  # die eigenen Werkzeuge nie hinter die Suche stellen
+                servers[EXTERN_SERVER] = self._mcp_server(later)
+                names += [f"mcp__{EXTERN_SERVER}__{t.name}" for t in later]
+                builtin = builtin + [TOOL_SEARCH]  # ohne dieses Werkzeug stellt das CLI nichts zurück
+            extra = {"mcp_servers": servers, "allowed_tools": names + builtin}
         elif builtin:
             extra = {"allowed_tools": builtin}
         if guard is not None:
@@ -530,7 +559,7 @@ class ClaudeSdkBackend:
             "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
             "DISABLE_AUTOUPDATER": "1",
             "SUPERVISOR_TOKEN": "",  # der Claude-Prozess braucht den Home-Assistant-Zugang des Add-ons nie
-            **({"ENABLE_TOOL_SEARCH": "false"} if agentic else {}),  # die Werkzeuge sofort bereitstellen, nicht erst per Suche
+            **({"ENABLE_TOOL_SEARCH": "true" if later else "false"} if agentic else {}),  # nur viele Konnektor-Werkzeuge erst per Suche
         }
         return ClaudeAgentOptions(
             model=model or self._model,
@@ -627,8 +656,13 @@ class ClaudeSdkBackend:
                 yield payload
 
             request = one_message()
-            guard = StopGuard(tasks, [t.name for t in tools or []]) if tools else None
-            options = self._options(effort, model=model, system=compose_system(instructions, note, bool(tools), web, personal_instructions, style), tools=tools, web=web, guard=guard)
+            later = deferred_tools(tools)
+            guard = StopGuard(tasks, [t.name for t in tools if t not in later], [t.name for t in later]) if tools else None
+            system = compose_system(instructions, note, bool(tools), web, personal_instructions, style)
+            if later:
+                system += "\n\n" + DEFER_NOTE + (DEFER_NOTE_WEB if web else "")
+                log.info("Werkzeuge: %d direkt geladen, %d aus Konnektoren erst bei Bedarf", len(tools) - len(later), len(later))
+            options = self._options(effort, model=model, system=system, tools=tools, web=web, guard=guard)
             stream = query(prompt=request, options=options)
             async with contextlib.aclosing(stream) as messages:
                 async for msg in messages:
