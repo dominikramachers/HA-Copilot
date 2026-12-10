@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.70.6
 
 Chats ohne GitHub, Server und Bilder verbrauchen weniger Kontingent.
 
