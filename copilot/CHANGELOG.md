@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.70.5
 
 Viele Werkzeuge aus Konnektoren verbrauchen nicht mehr bei jeder Nachricht das Kontingent.
 
