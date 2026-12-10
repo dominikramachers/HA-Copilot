@@ -124,6 +124,7 @@ REQUEST_TIMEOUT = 600  # Sekunden
 TOOL_EXTRA_TIMEOUT = 1500  # zusätzlich, wenn die KI Home Assistant benutzen darf (Rückfragen dauern)
 APPROVAL_TIMEOUT = 600  # so lange wartet eine Rückfrage auf Antwort, danach gilt sie als abgelehnt
 HA_BACKUP_DIR = DB_PATH.parent / "ha-backups"
+HA_CONFIG_DIR = Path(os.environ.get("COPILOT_HA_CONFIG", "/homeassistant"))  # Konfigurationsordner von Home Assistant (map: homeassistant_config); die KI erreicht nur den Unterordner www
 SERVER_DIR = DB_PATH.parent / "servers"  # Zertifizierungsstelle und Schlüssel des Server-Hubs (nur im Datenordner)
 AGENT_BIN_DIR = Path(os.environ.get("COPILOT_AGENT_DIR", "/opt/copilot/agent-bin"))  # mitgelieferte Programmdateien des Server-Agenten
 VAULT_PATH = DB_PATH.parent / "connector.key"  # Schlüssel der Konnektoren: im Datenordner, nicht im Config-Ordner und nicht in den Schnappschüssen
@@ -3410,6 +3411,7 @@ def register_chat_routes(
                 chat_allowed=lambda: key in chat_allow,
                 allow_chat=lambda: chat_allow.add(key),
                 backup_dir=HA_BACKUP_DIR,
+                www_dir=HA_CONFIG_DIR / "www" if HA_CONFIG_DIR.is_dir() else None,
                 next_id=run.next_tool_id,
             )
             specs += toolbox.specs()

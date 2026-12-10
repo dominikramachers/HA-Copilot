@@ -1,5 +1,18 @@
 # Änderungen
 
+## Unveröffentlicht
+
+Die KI kann eigene Karten und andere Dateien im `www`-Ordner lesen und ändern, und eine Sicherheitslücke beim Zugriff auf Dateien ist geschlossen.
+- **Sicherheit: Dateiverweise im Nachrichtentext (`backend.py`).** Das mitgelieferte Claude-Programm konnte Verweise auf Dateien im Text einer Nachricht selbst auflösen und deren Inhalt an die Anfrage hängen, an den Werkzeugen und Rechtestufen vorbei. Das betraf jede Person mit Chat-Zugang in Claude-Chats und auch Dateien des Add-ons, die Zugangsdaten enthalten. Die Auflösung ist jetzt abgeschaltet (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Nachgestellt und geprüft nur lokal gegen eine nachgebildete API. **Empfehlung:** Wenn andere Personen den HA Copilot nutzen, nach dem Update die in den Add-on-Optionen eingetragenen Token und Schlüssel erneuern.
+- **Anlass für den neuen Zugriff.** Karten, deren Code als Datei unter `/local/…` liegt, konnte die KI weder lesen noch ändern: `ha_resources` kennt nur eingebetteten Code, und die App hatte keinen Zugriff auf den Konfigurationsordner.
+- **Neues Werkzeug `ha_files` (`ha_tools.py`, `www_files.py`, nur Stufe `write`).** `list`, `search`, `read` (in Stücken), `update` (ganzer Inhalt oder `edits` aus `old`/`new`) und `create`; Löschen gibt es nicht. Nur Textdateien (`js`, `mjs`, `css`, `json`, `yaml`, `yml`, `txt`, `md`, `svg`, `html`, `htm`) bis 600 KB. Geplante Aufgaben lesen Home Assistant nur und bekommen das Werkzeug nicht.
+- **Jede Dateiänderung fragt nach**, auch wenn für den Chat schon „immer zulassen“ gewählt wurde; per Sprache wird nichts geändert. Die Karte zeigt unter „Einzelheiten“ die Änderung vollständig (Unterschied Zeile für Zeile, unsichtbare Zeichen ausgeschrieben). Was sich nicht vollständig zeigen lässt (über 60 000 Zeichen), wird nicht geschrieben.
+- **Absicherung.** Neu eingebunden ist der Konfigurationsordner (`map: homeassistant_config:rw`, im Add-on unter `/homeassistant`), in dem auch `secrets.yaml` liegt. Die App öffnet darin nur `www`, Ebene für Ebene ohne Verknüpfungen zu folgen; `..`, versteckte Namen, absolute Pfade und Dateien mit mehreren harten Verknüpfungen sind gesperrt.
+- **Sicherung und Schreiben.** Vor dem Überschreiben wird die alte Fassung in `/data/ha-backups/` gesichert (nicht in `www`, weil dort alles ohne Anmeldung abrufbar ist); ohne Sicherung wird nicht geschrieben. Hat sich die Datei seit der Rückfrage geändert, bricht die Änderung ab. Geschrieben wird in einem Zug und danach nachgelesen. Den HACS-Ordner `community` und Dateien mit gepackter Fassung daneben (`.gz`, `.br`) ändert die KI nicht.
+- **Danach neu laden.** Die KI nennt die Dashboard-Ressource, die die Datei lädt, und zählt auf Wunsch die Nummer hinter `?v=` hoch (eigene Rückfrage).
+- **Tests.** Neu: `tests/test_www_files.py`.
+- **Nicht geprüft.** An einem echten Home Assistant: das Einbinden des Ordners durch den Supervisor, die Freigabekarte im Browser und eine echte Antwort mit dem neuen Werkzeug.
+
 ## 0.70.3
 
 Bilder, die du an die KI schickst, bleiben im Chat sichtbar, Webadressen in Chat-Texten sind von selbst anklickbar, und eine wartende Rückfrage der KI meldet sich aufs Handy.

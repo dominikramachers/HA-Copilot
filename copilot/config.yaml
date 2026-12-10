@@ -24,8 +24,11 @@ homeassistant_api: true
 
 # Ordner „addon_config“: hier liegen eigenes Logo (logo.png), Symbol (icon.png) und optional custom.css.
 # In Home Assistant erreichbar unter /addon_configs/<Ordnername>/ (z. B. per Samba oder Datei-Editor).
+# homeassistant_config: der Konfigurationsordner von Home Assistant (im Add-on unter /homeassistant). Die App greift dort nur auf den
+# Unterordner www zu (eigene Karten und andere Dateien unter /local/), und nur für Personen mit der Stufe „write“ (Werkzeug ha_files).
 map:
   - app_config:rw
+  - homeassistant_config:rw
 
 # Direktzugang für die Domain (Cloudflare Tunnel) mit Entra-Anmeldung. Standardmäßig
 # NICHT nach außen gemappt (null) und abgeschaltet (solange public_base_url leer ist).
