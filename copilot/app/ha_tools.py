@@ -105,6 +105,14 @@ class ToolSpec:
     level: str = "read"
     big: bool = False  # darf ein sehr großes Ergebnis liefern (Dashboards)
     extern: bool = False  # Werkzeug eines Konnektors: bei großer Menge lädt Claude es erst bei Bedarf
+    rare: bool = False  # eigenes Werkzeug, das nicht jeder Chat braucht (GitHub, Server, Bilder): ebenfalls erst bei Bedarf
+
+
+def rarely(specs: list[ToolSpec]) -> list[ToolSpec]:
+    """Werkzeuge einer Gruppe kennzeichnen, die Claude erst bei Bedarf laden darf."""
+    for spec in specs:
+        spec.rare = True
+    return specs
 
 
 Ask = Callable[[str, str, bool], Awaitable[str]]  # (Zusammenfassung, Einzelheiten, "in diesem Chat immer" anbieten) -> allow | deny | allow_chat

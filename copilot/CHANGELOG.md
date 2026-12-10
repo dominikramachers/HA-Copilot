@@ -1,5 +1,11 @@
 # Änderungen
 
+## Unveröffentlicht
+
+Chats ohne GitHub, Server und Bilder verbrauchen weniger Kontingent.
+
+- **Werkzeuge für GitHub, Server und Bilder werden bei Bedarf geladen (Claude).** Ihre Definitionen gingen bisher in jeder Werkzeugrunde mit, auch wenn der Chat nichts davon brauchte (bei allen drei Gruppen rund 18 000 Zeichen, grob 7 000 Token je Runde). Sie sind jetzt als `ToolSpec.rare` gekennzeichnet und laufen, wenn sie zusammen größer als `RARE_CHARS` (5 000 Zeichen) sind, über einen eigenen Werkzeugserver `kb` mit Tool-Suche; Bildwerkzeuge allein bleiben deshalb geladen. Braucht eine Antwort eines dieser Werkzeuge, kostet das eine zusätzliche Runde zum Nachladen; wer fast nur damit arbeitet, spart wenig. Ist die Tool-Suche aktiv, wird auch die Websuche erst geladen. Rückfragen und Freigaben bleiben unverändert, ChatGPT ist nicht betroffen. Im Protokoll steht je Antwort „Werkzeuge: … direkt geladen, erst bei Bedarf … eigene und … aus Konnektoren“.
+
 ## 0.70.5
 
 Viele Werkzeuge aus Konnektoren verbrauchen nicht mehr bei jeder Nachricht das Kontingent.

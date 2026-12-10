@@ -39,16 +39,24 @@ MAX_HISTORY_CHARS = 120_000
 MAX_TOOL_TURNS = 60  # Standard: Schritte (Werkzeugaufrufe) je Antwort, wenn Werkzeuge erlaubt sind (Option chat.max_turns; 0 = unbegrenzt)
 
 # Konnektoren bringen schnell Hunderte Werkzeuge mit, und jede Definition ginge in jeder Werkzeugrunde wieder mit. Ab dieser
-# Größe lädt Claude sie deshalb erst bei Bedarf (Tool-Suche); die eigenen Werkzeuge des Add-ons bleiben immer geladen.
+# Größe lädt Claude sie deshalb erst bei Bedarf (Tool-Suche).
 DEFER_CHARS = 40_000  # Namen, Beschreibungen und Schemata der Konnektor-Werkzeuge zusammen (etwa 10 000 Token)
+# Dasselbe gilt für eigene Werkzeuge, die nicht jeder Chat braucht (GitHub, Server, Bilder; ``ToolSpec.rare``). Kleine Gruppen
+# bleiben geladen: Das Nachladen kostet eine zusätzliche Werkzeugrunde und lohnt erst, wenn es spürbar etwas spart.
+RARE_CHARS = 5_000
 EXTERN_SERVER = "ko"  # so kurz wie „ki“, damit die Werkzeugnamen nicht länger werden
+RARE_SERVER = "kb"  # eigene Werkzeuge „bei Bedarf“
 TOOL_SEARCH = "ToolSearch"
 DEFER_NOTE = (
-    "Die Werkzeuge der verbundenen Dienste (mcp__ko__…) sind nicht vorab geladen, du siehst nur ihre Namen. Brauchst du welche, "
-    "lade sie zuerst mit ToolSearch, möglichst alle benötigten in einem Aufruf (query „select:Name1,Name2“ oder Stichwörter wie "
-    "der Name des Dienstes), und rufe sie dann auf. Lade nichts, was die Aufgabe nicht braucht, und sage nie, ein Dienst könne "
-    "etwas nicht, ohne vorher danach gesucht zu haben."
+    "Ein Teil deiner Werkzeuge ist nicht vorab geladen, du siehst nur ihre Namen: {groups}. Du hast sie trotzdem. Brauchst du welche, "
+    "lade sie zuerst mit ToolSearch, möglichst alle benötigten in einem Aufruf (query „select:Name1,Name2“ mit den vollständigen "
+    "Namen), und rufe sie dann auf. Nennen die Hinweise oben ein solches Werkzeug nur kurz (etwa github_read_file), steht davor "
+    "dieses mcp__…__. Lade nichts, was die Aufgabe nicht braucht, und sage nie, etwas gehe nicht, ohne vorher danach gesucht zu haben."
 )
+DEFER_GROUPS = {
+    RARE_SERVER: "mcp__kb__… (eigene Werkzeuge für GitHub, Server und Bilder)",
+    EXTERN_SERVER: "mcp__ko__… (Werkzeuge der verbundenen Dienste)",
+}
 DEFER_NOTE_WEB = " Auch die Websuche lädst du so (query „select:WebSearch“)."
 
 NO_TOOLS = (
@@ -126,11 +134,17 @@ SUMMARY_PROMPT = (
 SUMMARY_MAX = 8000
 
 
-def deferred_tools(tools: list[ToolSpec] | None) -> list[ToolSpec]:
-    """Die Konnektor-Werkzeuge, die erst bei Bedarf geladen werden; leer, solange sie zusammen klein genug sind."""
-    extern = [t for t in tools or [] if t.extern]
-    size = sum(len(t.name) + len(t.description) + len(json.dumps(t.schema, default=str)) for t in extern)
-    return extern if size > DEFER_CHARS else []
+def deferred_tools(tools: list[ToolSpec] | None) -> dict[str, list[ToolSpec]]:
+    """Was erst bei Bedarf geladen wird, je Werkzeugserver; eine Gruppe nur, wenn sie zusammen groß genug ist."""
+    out: dict[str, list[ToolSpec]] = {}
+    groups = (
+        (RARE_SERVER, RARE_CHARS, [t for t in tools or [] if t.rare and not t.extern]),
+        (EXTERN_SERVER, DEFER_CHARS, [t for t in tools or [] if t.extern]),
+    )
+    for server, limit, group in groups:
+        if sum(len(t.name) + len(t.description) + len(json.dumps(t.schema, default=str)) for t in group) > limit:
+            out[server] = group
+    return out
 
 
 def compose_system(
@@ -527,13 +541,15 @@ class ClaudeSdkBackend:
         builtin = [WEB_TOOL] if web else []
         later = deferred_tools(tools)
         if tools:
-            direct = [t for t in tools if not (later and t.extern)]
+            behind = {id(t) for group in later.values() for t in group}
+            direct = [t for t in tools if id(t) not in behind]
             servers: dict = {"ki": self._mcp_server(direct)}
             names = [f"mcp__ki__{t.name}" for t in direct]
             if later:
-                servers["ki"]["alwaysLoad"] = True  # die eigenen Werkzeuge nie hinter die Suche stellen
-                servers[EXTERN_SERVER] = self._mcp_server(later)
-                names += [f"mcp__{EXTERN_SERVER}__{t.name}" for t in later]
+                servers["ki"]["alwaysLoad"] = True  # was direkt gebraucht wird, nie hinter die Suche stellen
+                for server, group in later.items():
+                    servers[server] = self._mcp_server(group)
+                    names += [f"mcp__{server}__{t.name}" for t in group]
                 builtin = builtin + [TOOL_SEARCH]  # ohne dieses Werkzeug stellt das CLI nichts zurück
             extra = {"mcp_servers": servers, "allowed_tools": names + builtin}
         elif builtin:
@@ -559,7 +575,7 @@ class ClaudeSdkBackend:
             "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
             "DISABLE_AUTOUPDATER": "1",
             "SUPERVISOR_TOKEN": "",  # der Claude-Prozess braucht den Home-Assistant-Zugang des Add-ons nie
-            **({"ENABLE_TOOL_SEARCH": "true" if later else "false"} if agentic else {}),  # nur viele Konnektor-Werkzeuge erst per Suche
+            **({"ENABLE_TOOL_SEARCH": "true" if later else "false"} if agentic else {}),  # nur große Werkzeuggruppen erst per Suche
         }
         return ClaudeAgentOptions(
             model=model or self._model,
@@ -657,11 +673,13 @@ class ClaudeSdkBackend:
 
             request = one_message()
             later = deferred_tools(tools)
-            guard = StopGuard(tasks, [t.name for t in tools if t not in later], [t.name for t in later]) if tools else None
+            behind = {id(t) for group in later.values() for t in group}
+            guard = StopGuard(tasks, [t.name for t in tools if id(t) not in behind], {s: [t.name for t in g] for s, g in later.items()}) if tools else None
             system = compose_system(instructions, note, bool(tools), web, personal_instructions, style)
             if later:
-                system += "\n\n" + DEFER_NOTE + (DEFER_NOTE_WEB if web else "")
-                log.info("Werkzeuge: %d direkt geladen, %d aus Konnektoren erst bei Bedarf", len(tools) - len(later), len(later))
+                system += "\n\n" + DEFER_NOTE.format(groups=" und ".join(DEFER_GROUPS[s] for s in later)) + (DEFER_NOTE_WEB if web else "")
+                own, extern = len(later.get(RARE_SERVER, [])), len(later.get(EXTERN_SERVER, []))
+                log.info("Werkzeuge: %d direkt geladen, erst bei Bedarf %d eigene und %d aus Konnektoren", len(tools) - own - extern, own, extern)
             options = self._options(effort, model=model, system=system, tools=tools, web=web, guard=guard)
             stream = query(prompt=request, options=options)
             async with contextlib.aclosing(stream) as messages:

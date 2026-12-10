@@ -16,7 +16,7 @@ from typing import Any
 
 from .i18n import tr
 from .github_api import GithubApi, GithubError, RepoPolicy, parse_repo
-from .ha_tools import ToolError, ToolSpec
+from .ha_tools import ToolError, ToolSpec, rarely
 
 log = logging.getLogger("copilot.github")
 
@@ -734,7 +734,7 @@ class GithubToolbox:
             obj({"method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]}, "path": {"type": "string"}, "query": {"type": "object"}, "body": {"type": "object"}}, ["method", "path"]),
             self.api_call, "write" if self._can("write") else "read",
         ))
-        return out
+        return rarely(out)
 
 
 def REPO_OK(value: str) -> bool:

@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from .config import Profile
-from .ha_tools import Record, ToolError, ToolSpec
+from .ha_tools import Record, ToolError, ToolSpec, rarely
 from .i18n import tr
 from .server_messages import localize
 from .servers import AI_READ_TOOLS, ServerError, ServerHub, clean_text
@@ -419,10 +419,10 @@ class ServerToolbox:
             ),
         ]
         if self._ask is None:
-            return specs
+            return rarely(specs)
         server_prop = {"type": "string", "description": "Name oder Kennung des Servers"}
         purpose_prop = {"type": "string", "description": "Wozu die Änderung nötig ist (ein Satz, wird der Person gezeigt)"}
-        return specs + [
+        return rarely(specs + [
             ToolSpec(
                 "server_service",
                 "Startet, stoppt, startet neu, lädt neu, aktiviert oder deaktiviert einen systemd-Dienst auf einem Server. Die Person muss es erst zulassen; "
@@ -469,7 +469,7 @@ class ServerToolbox:
                     "mode": {"type": "string", "enum": ["replace", "append"], "description": "Standard replace"}, "purpose": purpose_prop,
                 }, "required": ["server", "path", "content"], "additionalProperties": False}, server_file_write, level="write",
             ),
-        ]
+        ])
 
     def note(self) -> str:
         if self._scheduled:
