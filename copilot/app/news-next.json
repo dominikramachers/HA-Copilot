@@ -1,1 +1,6 @@
-[]
+[
+  {
+    "de": {"title": "Mehr Funktionen deiner Dienste", "text": "Einzelne Funktionen verbundener Dienste schlugen bei mir immer fehl. Jetzt kann ich auch sie nutzen."},
+    "en": {"title": "More from your services", "text": "A few functions of your connected services always failed for me. Now I can use those as well."}
+  }
+]
