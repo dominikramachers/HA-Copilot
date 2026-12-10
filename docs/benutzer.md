@@ -72,7 +72,7 @@ Die Stufen gelten **je Benutzer** und werden vom Server durchgesetzt, nicht von 
 | `none` | gar nichts, die KI chattet nur | kein Zugriff |
 | `read` | Zustände, Verlauf, Logbuch, Bereiche lesen | Repositories, Dateien, Issues, Pull Requests lesen |
 | `execute` | zusätzlich Geräte bedienen (Licht, Klima, Rollos, Szenen …) | (nicht vorhanden) |
-| `write` | zusätzlich Automationen, Skripte, Szenen, Dashboards, Helfer anlegen und ändern | zusätzlich Dateien einchecken, Zweige, Pull Requests, Issues |
+| `write` | zusätzlich Automationen, Skripte, Szenen, Dashboards, Helfer anlegen und ändern, Dateien im `www`-Ordner (eigene Karten) lesen und ändern | zusätzlich Dateien einchecken, Zweige, Pull Requests, Issues |
 
 Voreinstellung ohne eigenen Eintrag: Home Assistant `execute` (`chat.ha_access_default`), GitHub braucht keine Freigabe (jede Person verbindet ihr eigenes Konto). Änderungen an der Konfiguration von Home Assistant und GitHub fragen im Chat nach, Schlösser, Alarmanlagen und Garagentore **immer**. Neustart, Updates, Sicherungen und Benutzerverwaltung von Home Assistant sind nie möglich. Alle Einzelheiten: [Zugriff auf Home Assistant](../copilot/DOCS.md#zugriff-auf-home-assistant-ab-0150) und [GitHub](../copilot/DOCS.md#github-ab-0190).
 

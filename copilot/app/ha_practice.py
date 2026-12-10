@@ -12,7 +12,7 @@ from __future__ import annotations
 NOTE = (
     "Wenn du in Home Assistant etwas änderst (Dashboards, Karten und Ressourcen, Automationen, Skripte, Szenen, Helfer, Registerdaten), gilt dieses Vorgehen; "
     "Einzelheiten mit ha_guide: "
-    "1. Erst lesen, dann ändern: den aktuellen Stand der betroffenen Stelle ansehen (Konfiguration, Kartencode mit ha_resources, Entitäten mit ha_search_entities) und auf dem Bestehenden aufbauen. "
+    "1. Erst lesen, dann ändern: den aktuellen Stand der betroffenen Stelle ansehen (Konfiguration, Kartencode mit ha_resources oder, bei Dateien unter /local/, mit ha_files; Entitäten mit ha_search_entities) und auf dem Bestehenden aufbauen. "
     "2. Das Bestehende wiederverwenden: Wie sieht es an ähnlicher Stelle schon aus oder wird dort gelöst (eigene Karte, SVG, Bildfunktion, Vorlage)? Nutze genau diesen Weg, statt etwas Neues oder ein Standard-Symbol zu setzen. "
     "3. So wenig wie nötig ändern: nur die betroffene Karte, Zeile oder Ressource (bei Ressourcen edits statt des ganzen Codes), nie die ganze Konfiguration neu schreiben, wenn eine Stelle genügt. "
     "4. Eine Stelle bearbeiten, nicht daneben eine neue Fassung anlegen (keine Karten v1, v2, v3 …): Das Alte wird angepasst, und Reste räumst du erst weg, nachdem du geprüft hast, dass nichts sie mehr nutzt. "
@@ -39,6 +39,7 @@ TOPICS: dict[str, str] = {
 - Nach dem Speichern: mit ha_get_dashboard nachlesen. Sagen, dass der Browser hart neu geladen werden muss, wenn sich Kartencode geändert hat.""",
     "ressourcen": """Eigener Kartencode (Dashboard-Ressourcen)
 - Ressourcen sind Dateien oder eingebetteter Code (data-Adresse). ha_resources action=list zeigt sie ohne Code, search findet Text, read liest in Stücken (offset/length bis zum Ende, nichts raten, auch nicht bei langem Code).
+- Eine Ressource mit der Adresse /local/… ist eine Datei im www-Ordner: ha_files action=read/search liest sie, action=update ändert sie. Danach die Zahl hinter ?v= in der Ressource erhöhen (ha_resources action=update url=…), sonst bleibt die alte Fassung im Browser.
 - Ändern mit edits (old/new, jeweils genau einmal im Code) statt den ganzen Code neu zu schreiben; ganzen Code nur, wenn du ihn vollständig gelesen hast. Der Kartenname (customElements.define) bleibt gleich, damit Dashboards weiter funktionieren.
 - Neue Fassung einer Karte = dieselbe Ressource ändern. Keine Reihe von v1, v2, v3 anlegen. Zu viele Fassungen machen den Stand unlesbar.
 - Bilder und Grafiken in Karten sind meist SVG-Funktionen oder Zuordnungen im Code der Ressource. Funktion ausfindig machen und wiederverwenden (z. B. an window hängen), statt ein Bild nachzubauen.

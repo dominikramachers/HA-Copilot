@@ -914,5 +914,15 @@
  "Automatische Aktualisierung: {n} Pakete": "Automatic update: {n} packages",
  "{n} übergangen": "{n} skipped",
  "Das Limit von {turns} Schritten für diese Antwort ist erreicht. Was bis hierhin erledigt wurde, bleibt bestehen. Schreibe „weiter“, dann geht es an dieser Stelle weiter. Das Limit lässt sich in den Add-on-Optionen unter Chat → „Schritte je Antwort“ ändern (0 = unbegrenzt).": "The limit of {turns} steps for this answer has been reached. Everything done so far stays in place. Type “continue” and it picks up from here. You can change the limit in the add-on options under Chat → “Steps per answer” (0 = unlimited).",
- "Das Limit für die Schritte dieser Antwort ist erreicht. Was bis hierhin erledigt wurde, bleibt bestehen. Schreibe „weiter“, dann geht es an dieser Stelle weiter. Das Limit lässt sich in den Add-on-Optionen unter Chat → „Schritte je Antwort“ ändern (0 = unbegrenzt).": "The limit for the steps of this answer has been reached. Everything done so far stays in place. Type “continue” and it picks up from here. You can change the limit in the add-on options under Chat → “Steps per answer” (0 = unlimited)."
+ "Das Limit für die Schritte dieser Antwort ist erreicht. Was bis hierhin erledigt wurde, bleibt bestehen. Schreibe „weiter“, dann geht es an dieser Stelle weiter. Das Limit lässt sich in den Add-on-Optionen unter Chat → „Schritte je Antwort“ ändern (0 = unbegrenzt).": "The limit for the steps of this answer has been reached. Everything done so far stays in place. Type “continue” and it picks up from here. You can change the limit in the add-on options under Chat → “Steps per answer” (0 = unlimited).",
+ "Dateien auflisten (www)": "List files (www)",
+ "Dateien durchsuchen: {query}": "Search files: {query}",
+ "Datei lesen: {path}": "Read file: {path}",
+ "Datei anlegen: {path}": "Create file: {path}",
+ "Datei ändern: {path}": "Change file: {path}",
+ "Neue Datei {path}: {new} Zeichen": "New file {path}: {new} characters",
+ "Datei {path}: {old} → {new} Zeichen": "File {path}: {old} → {new} characters",
+ "Es ändern sich nur die Zeilenenden.": "Only the line endings change.",
+ "Dateien unter /local/ kann jeder ohne Anmeldung abrufen, der Home Assistant erreicht.": "Anyone who can reach Home Assistant can open files under /local/ without signing in.",
+ "Dieser Code läuft im Browser der Personen, die ihn laden, mit ihrer Anmeldung bei Home Assistant.": "This code runs in the browser of whoever loads it, with their Home Assistant sign-in."
 }

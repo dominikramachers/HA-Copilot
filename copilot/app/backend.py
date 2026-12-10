@@ -525,6 +525,9 @@ class ClaudeSdkBackend:
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
             "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            # Sicherheit: Das CLI darf Dateiverweise im Nachrichtentext nicht selbst auflösen. Text von Personen, aus Anhängen oder
+            # aus dem Verlauf ist nur Text; Dateien des Containers gelangen ausschließlich über die geprüften Werkzeuge in eine Anfrage.
+            "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
             "DISABLE_AUTOUPDATER": "1",
             "SUPERVISOR_TOKEN": "",  # der Claude-Prozess braucht den Home-Assistant-Zugang des Add-ons nie
             **({"ENABLE_TOOL_SEARCH": "false"} if agentic else {}),  # die Werkzeuge sofort bereitstellen, nicht erst per Suche

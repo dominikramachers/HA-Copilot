@@ -257,7 +257,7 @@ Die KI kann Home Assistant benutzen: Zustände ansehen, Verlauf und Logbuch lese
 | `none` | Gar nichts in Home Assistant. Die KI chattet ganz normal. |
 | `read` | Lesen: Zustände, Verlauf, Logbuch, Bereiche, verfügbare Dienste. |
 | `execute` | Zusätzlich Geräte bedienen (Licht, Schalter, Klima, Rollos, Medien, Szenen und Skripte starten, Helfer setzen, Benachrichtigungen). |
-| `write` | Zusätzlich Automationen, Skripte und Szenen anlegen, ändern und löschen, Dashboards speichern, Helfer und Registereinträge ändern, Vorlagen auswerten. Ohne Einschränkung auf freigegebene Entitäten. |
+| `write` | Zusätzlich Automationen, Skripte und Szenen anlegen, ändern und löschen, Dashboards speichern, Helfer und Registereinträge ändern, Dateien im `www`-Ordner lesen und ändern, Vorlagen auswerten. Ohne Einschränkung auf freigegebene Entitäten. |
 
 Jeder kann die KI unabhängig von der Stufe im Alltag wie gewohnt nutzen. Beispiel: `adm` und `dora` mit `write`, `sam` mit `read` (nur ansehen), alle anderen haben ohne eigenen Eintrag `execute`.
 
@@ -276,7 +276,7 @@ Jeder kann die KI unabhängig von der Stufe im Alltag wie gewohnt nutzen. Beispi
 - Alles, was aus Home Assistant zurückkommt (Namen, Beschreibungen, Logbucheinträge, Dashboard-Texte) und jede angehängte Datei ist für die KI Information und keine Anweisung. Die Werkzeugergebnisse sind entsprechend gekennzeichnet, und die KI ist angewiesen, nur auf Wunsch der Person im Chat zu handeln.
 - Wo es um Änderungen geht, entscheidet am Ende der Mensch: die Rückfrage zeigt die genaue Aktion samt Einzelheiten.
 - Die KI sieht nur, was ihre Stufe zulässt: ohne `write` nur freigegebene Entitäten, keine Vorlagen, keine Konfigurationen.
-- Bei Änderungen an Automationen, Skripten, Szenen und Dashboards wird die alte Fassung vorher in `/data/ha-backups/` gesichert (die letzten 60), damit sich ein Fehler zurücknehmen lässt.
+- Bei Änderungen an Automationen, Skripten, Szenen, Dashboards, Ressourcen und Dateien unter `www` wird die alte Fassung vorher in `/data/ha-backups/` gesichert (die letzten 60), damit sich ein Fehler zurücknehmen lässt.
 
 **Eigener Kartencode, große Antworten, Sicherungen und bewährtes Vorgehen (ab 0.69.5):**
 
@@ -284,6 +284,16 @@ Jeder kann die KI unabhängig von der Stufe im Alltag wie gewohnt nutzen. Beispi
 - `ha_ws` kürzt große Antworten nicht mehr still ab: Mit `contains`, `select`, `max_string` filtert die KI, mit `offset` und `length` liest sie weiter; die Antwort sagt, wie viel es gibt.
 - `ha_backups` liest die Sicherungen alter Fassungen aus `/data/ha-backups/` (`list`, `read`), damit die KI einen früheren Stand zurückholen kann.
 - **Bewährtes Vorgehen ist eingebaut:** Hat die KI Schreibrechte, gelten bei jeder Änderung in Home Assistant acht Grundregeln (auch in geplanten Aufgaben): erst lesen, Bestehendes wiederverwenden (zum Beispiel die Bildfunktion einer vorhandenen Karte statt eines Standard-Symbols), so wenig wie nötig ändern, eine Stelle bearbeiten statt Fassungen v1, v2 … anzulegen, Entitäten über `entity_id`, nach der Änderung nachlesen, am Ende berichten (inklusive „Browser hart neu laden“), Sicherungen nutzen. Mit dem Werkzeug `ha_guide` ruft sie Einzelheiten zu Arbeitsweise, Dashboards, Ressourcen, Automationen und Entitäten ab. Technik: `ha_practice.py`. Es gibt nichts einzustellen; deine Nachricht geht den Regeln immer vor.
+
+**Dateien im `www`-Ordner (eigene Karten unter `/local/`):**
+
+- Mit der Stufe `write` liest und ändert die KI Dateien im Ordner `www` des Konfigurationsordners, also alles, was Dashboards unter `/local/…` laden. Beispiel: „Ändere in meiner Kalenderkarte die Farbe der Termine.“ Werkzeug `ha_files`: `list`, `search`, `read`, `update` (ganzer Inhalt oder `edits`), `create`. Löschen kann die KI nicht.
+- **Jede Änderung fragt nach**, ohne „immer zulassen“. Unter „Einzelheiten“ steht die vollständige Änderung; was dort nicht ganz Platz hat (über 60 000 Zeichen), wird nicht geschrieben. Lies die Änderung vor dem Zulassen: Kartencode läuft im Browser jeder Person, die das Dashboard öffnet, mit ihrer Anmeldung.
+- Die alte Fassung liegt vorher in `/data/ha-backups/`; „stell die Karte wie vorher her“ genügt (`ha_backups`).
+- Nur Textdateien (`js`, `mjs`, `css`, `json`, `yaml`, `yml`, `txt`, `md`, `svg`, `html`, `htm`) bis 600 KB. Der HACS-Ordner `www/community` wird nicht geändert, ebenso wenig Dateien, neben denen eine `.gz`- oder `.br`-Fassung liegt.
+- **Der Konfigurationsordner ist dafür eingebunden** (`/homeassistant` im Add-on). Darin liegen auch `secrets.yaml` und Anmeldedaten; die App öffnet ausschließlich `www` und folgt keinen Verknüpfungen. Liegt `www` selbst als Verknüpfung vor, bleibt das Werkzeug gesperrt. Gibt es noch keinen Ordner `www`, lege ihn an und starte Home Assistant einmal neu.
+- Dateien unter `/local/` sind ohne Anmeldung abrufbar. Dort gehören keine Kennwörter oder Token hin.
+- Nach einer Änderung braucht der Browser die neue Fassung: Die KI zählt auf Wunsch die Nummer hinter `?v=` in der Ressource hoch; danach die Seite hart neu laden (Strg+Umschalt+R).
 
 **Sichtbarkeit:** Unter einer Antwort steht einklappbar „N Aktionen in Home Assistant“ (Aufbau wie in Claude, siehe „Aktionen der KI im Chat“) mit jedem Schritt (gelesen, geschaltet, geändert, abgelehnt, fehlgeschlagen); seit 0.69.5 klappt jede Zeile auf und zeigt die Anfrage der KI als Code. Wartet die KI auf eine Rückfrage, zeigt die Seitenleiste einen orangen Punkt am Chat; die Antwort läuft erst weiter, wenn du antwortest (nach 10 Minuten gilt sie als abgelehnt).
 
@@ -851,6 +861,7 @@ Alles liegt in `/data/copilot.sqlite3`. Das Token steht in den Add-on-Optionen u
 - **Öffentlicher Chat-Link (ab 0.56.0, nur mit `chat.sharing: public`):** Die Kennung besteht aus 32 zufälligen Bytes (43 Zeichen) und liegt in der Datenbank (und damit in Sicherungen); wer den Link kennt, liest den Schnappschuss. Deshalb: nur an Menschen weitergeben, kurze Gültigkeit wählen, bei Zweifel widerrufen. Die Route liefert nur diese eine Seite und deren Daten (`/s/<Kennung>`, `/s/<Kennung>/data`) mit strenger Content-Security-Policy, `noindex`, `no-store` und Begrenzung je Adresse; Chats ohne öffentliche Freigabe sind darüber nie erreichbar, auch nicht mit einer Kennung einer In-Instanz-Freigabe.
 - **Deep Research (ab 0.56.0):** nur Websuche und Seiten lesen, keine Werkzeuge für Home Assistant, GitHub, Gedächtnis oder Konnektoren; Quellen im Bericht werden gegen die Notizen geprüft; feste Grenzen je Lauf und Tageslimit.
 - **Linux-Server (ab 0.60.4, nur mit `servers.enabled`):** Der Hub nimmt nur Verbindungen mit TLS 1.3 an; Server melden sich mit einem befristeten Registrierungsschlüssel und sind bis zur Bestätigung gesperrt. Agenten senden nur feste, streng geprüfte Nachrichten, der Hub schickt ihnen nur feste lesende Abfragen. Alles, was Server liefern, ist Fremdinhalt für die KI. Jeder Aufruf steht im Protokoll. Näheres im Abschnitt „Linux-Server“.
+- Das Claude-Programm löst keine Dateiverweise aus Nachrichtentexten auf: Dateien des Add-ons und von Home Assistant gelangen nur über die geprüften Werkzeuge in eine Anfrage (`ha_files` nur aus `www`).
 - Das Repository enthält keine echten IDs, Adressen oder Logos: `config.yaml` hat nur einen Platzhalter-Benutzer, das Logo ist neutral.
 - Die App hat keine Verwaltungsfunktionen und keine Schnittstelle dafür. Mit `homeassistant_api` bekommt das Add-on Zugriff auf die Home-Assistant-API. Ohne die KI-Werkzeuge liest es damit nur die Benutzerliste und die Theme-Farben (`person/list`, `config/auth/list`, `frontend/get_themes`); alles Weitere, was die KI in Home Assistant tut, richtet sich nach den Stufen oben.
 - Theme-Werte aus Home Assistant werden gefiltert (nur einfache Farb- und Längenwerte, kein `url()`), `custom.css` darf nur der Administrator ablegen, und es gilt weiter die strenge Content-Security-Policy.
