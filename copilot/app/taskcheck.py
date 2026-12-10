@@ -235,9 +235,10 @@ class StopGuard:
 
     NO_SUCH_TOOL = "no such tool available"
 
-    def __init__(self, tasks: TaskState | None, offered: list[str]) -> None:
+    def __init__(self, tasks: TaskState | None, offered: list[str], deferred: list[str] | None = None) -> None:
         self.tasks = tasks
         self.offered = {f"mcp__ki__{n}": n for n in offered}
+        self.offered.update({f"mcp__ko__{n}": n for n in deferred or []})  # erst bei Bedarf geladene Konnektor-Werkzeuge
         self.calls: dict[str, str] = {}  # tool_use_id -> vollständiger Werkzeugname
         self.vanished: dict[str, str] = {}  # vollständiger Name -> Kurzname (noch ohne späteren Erfolg)
         self.retried = False

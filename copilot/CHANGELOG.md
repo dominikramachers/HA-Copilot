@@ -1,5 +1,11 @@
 # Änderungen
 
+## Unveröffentlicht
+
+Viele Werkzeuge aus Konnektoren verbrauchen nicht mehr bei jeder Nachricht das Kontingent.
+
+- **Konnektor-Werkzeuge werden bei Bedarf geladen (Claude).** Bisher stand `ENABLE_TOOL_SEARCH` im Agentenbetrieb auf `false`: Name, Beschreibung und Schema jedes eingeschalteten Werkzeugs gingen in **jeder** Werkzeugrunde mit. Bei mehreren hundert Werkzeugen (etwa Zabbix und Proxmox) waren das rund 300 000 Token je Runde, auch wenn die Aufgabe keinen dieser Dienste brauchte. Sind die Definitionen der Konnektor-Werkzeuge zusammen größer als `DEFER_CHARS` (40 000 Zeichen), laufen sie jetzt über einen eigenen Werkzeugserver `ko` mit Tool-Suche: Claude sieht nur die Namen und lädt mit `ToolSearch` die benötigten. Die eigenen Werkzeuge des Add-ons (`ki`, `alwaysLoad`) bleiben immer geladen; mit wenigen Konnektor-Werkzeugen ändert sich nichts. Eine Antwort, die einen Dienst nutzt, braucht dafür eine zusätzliche, kleine Runde; auch die Websuche wird in diesem Fall erst geladen. ChatGPT ist nicht betroffen. Im Protokoll steht je Antwort „Werkzeuge: … direkt geladen, … aus Konnektoren erst bei Bedarf“.
+
 ## 0.70.4
 
 Die KI kann eigene Karten und andere Dateien im `www`-Ordner lesen und ändern, und eine Sicherheitslücke beim Zugriff auf Dateien ist geschlossen.
