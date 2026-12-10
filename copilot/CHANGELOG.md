@@ -1,5 +1,11 @@
 # Änderungen
 
+## Unveröffentlicht
+
+Alle Werkzeuge verbundener Dienste lassen sich aufrufen.
+
+- **Konnektor-Werkzeuge ohne Parameterliste schlugen fehl (Claude).** Schickte ein Dienst zu einem Werkzeug kein `properties` im Eingabeschema (Werkzeuge ohne Parameter) oder war das Schema so groß, dass es gekürzt wurde, hielt das Claude Agent SDK die übrigen Schlüssel für Parameternamen: Jeder Aufruf endete mit „'type' is a required property“ und erreichte den Dienst nie. Beim Anbieten an die KI bekommt jedes Konnektor-Werkzeug jetzt eine (notfalls leere) Parameterliste. Das gilt auch für bereits verbundene Dienste, ohne sie neu zu verbinden. Bei gekürzten Schemata kennt die KI die Parameter nur aus der Beschreibung.
+
 ## 0.70.6
 
 Chats ohne GitHub, Server und Bilder verbrauchen weniger Kontingent.
