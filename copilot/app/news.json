@@ -1,5 +1,30 @@
 [
   {
+    "version": "0.70.4",
+    "items": [
+      {
+        "de": {
+          "title": "Ich kann deine Karten anpassen",
+          "text": "Liegt eine eigene Karte als Datei in deinem Ordner www, kann ich sie jetzt lesen und ändern. Vorher zeige ich dir jede Änderung zum Bestätigen und sichere den alten Stand."
+        },
+        "en": {
+          "title": "I can adjust your cards",
+          "text": "If one of your own cards is a file in your www folder, I can now read and change it. First I show you every change for approval, and I keep a copy of the old version."
+        }
+      },
+      {
+        "de": {
+          "title": "Mehr Schutz für deine Dateien",
+          "text": "Ich habe eine Lücke geschlossen: Eine bestimmte Schreibweise in Nachrichten konnte interne Dateien mitschicken. Das geht nicht mehr."
+        },
+        "en": {
+          "title": "Better protection for your files",
+          "text": "I closed a gap: a certain way of writing in messages could send internal files along. That no longer works."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.70.3",
     "items": [
       {

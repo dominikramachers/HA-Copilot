@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.70.4
 
 Die KI kann eigene Karten und andere Dateien im `www`-Ordner lesen und ändern, und eine Sicherheitslücke beim Zugriff auf Dateien ist geschlossen.
 - **Sicherheit: Dateiverweise im Nachrichtentext (`backend.py`).** Das mitgelieferte Claude-Programm konnte Verweise auf Dateien im Text einer Nachricht selbst auflösen und deren Inhalt an die Anfrage hängen, an den Werkzeugen und Rechtestufen vorbei. Das betraf jede Person mit Chat-Zugang in Claude-Chats und auch Dateien des Add-ons, die Zugangsdaten enthalten. Die Auflösung ist jetzt abgeschaltet (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Nachgestellt und geprüft nur lokal gegen eine nachgebildete API. **Empfehlung:** Wenn andere Personen den HA Copilot nutzen, nach dem Update die in den Add-on-Optionen eingetragenen Token und Schlüssel erneuern.
