@@ -29,7 +29,7 @@ from defusedxml import DefusedXmlException, ElementTree as SafeET
 
 from . import preview
 from .db import Store
-from .ha_tools import Ask, ToolError, ToolResult, ToolSpec
+from .ha_tools import Ask, ToolError, ToolResult, ToolSpec, rarely
 from .i18n import tr
 
 log = logging.getLogger("copilot.images")
@@ -614,4 +614,4 @@ class ImageToolbox:
             {"type": "object", "properties": {"name": {"type": "string", "description": "Dateiname des Bildes in diesem Chat (steht in der Karte unter der Antwort und in file_list)"}}, "required": ["name"]},
             self.image_view,
         ))
-        return specs
+        return rarely(specs)
