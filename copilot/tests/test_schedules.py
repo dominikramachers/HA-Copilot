@@ -240,11 +240,11 @@ def test_api_me_reports_options(store):
 
 
 def test_model_choice_normalized(store):
-    s = parse_settings({**RAW, "models": "claude-opus-5-5"}, frozenset({"testclient"}))
+    s = parse_settings({**RAW, "models": "claude-opus-5-6"}, frozenset({"testclient"}))
     _, client = make_app(store, s)
     h = as_user(ADM01, True)
-    assert client.post("/api/schedules", json={**BODY, "model": "claude-sonnet-5-5"}, headers=h).json()["model"] == ""  # Standard-Modell
-    assert client.post("/api/schedules", json={**BODY, "model": "claude-opus-5-5"}, headers=h).json()["model"] == "claude-opus-5-5"
+    assert client.post("/api/schedules", json={**BODY, "model": "claude-sonnet-5-6"}, headers=h).json()["model"] == ""  # Standard-Modell
+    assert client.post("/api/schedules", json={**BODY, "model": "claude-opus-5-6"}, headers=h).json()["model"] == "claude-opus-5-6"
 
 
 # --------------------------------------------------------------------- Ausführung

@@ -1,5 +1,12 @@
 # Änderungen
 
+## Unveröffentlicht
+
+Claude-Modelle lassen sich in der Konfiguration eintragen, Sonnet und Opus sind auf 5.6.
+
+- **`chat.claude_models` (neu).** Liste der Claude-Modelle in der Auswahl, wie `chat.openai_models`: durch Komma getrennt, höchstens 6, nur `claude-…`. Standard `claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5`. `chat.model` steht immer zusätzlich zur Wahl. Titel und gesprochene Antworten nehmen das erste Haiku der Liste.
+- **Sonnet 5.6 und Opus 5.6** ersetzen 5.5. Ein gespeichertes `chat.model` mit der alten Kennung und gespeicherte Wahlen in Chats, als Standardmodell und in geplanten Aufgaben werden auf den Nachfolger umgestellt. Wer 5.5 behalten will, trägt es zusätzlich in `chat.claude_models` ein.
+
 ## 0.70.7
 
 Alle Werkzeuge verbundener Dienste lassen sich aufrufen, Auto weicht bei erreichtem Limit auf günstigere Modelle aus und nimmt nie Opus, der Chat läuft beim Schreiben einer langen Antwort zuverlässig mit, und die KI kann ihre Seiten und Grafiken jetzt selbst ansehen.

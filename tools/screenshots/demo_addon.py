@@ -205,7 +205,7 @@ store = Store(d / "d.sqlite3"); store.sync_profiles([p.id for p in settings.prof
 U = "demo"
 if os.environ.get("DEMO_ADMIN"):  # Verbrauchsübersicht „Alle Personen“ mit Beispielzahlen
     for pid, tin, tout, cost, img in (("demo", 820_000, 140_000, 3.1, 3), ("sam", 260_000, 60_000, 0.9, 0)):
-        store.usage_add(pid, "claude", "claude-sonnet-5-5", tokens_in=tin, tokens_out=tout, cost_usd=cost, images=img)
+        store.usage_add(pid, "claude", "claude-sonnet-5-6", tokens_in=tin, tokens_out=tout, cost_usd=cost, images=img)
 p = store.create_project(U, "Haus" if LANG == "de" else "House")
 store.set_project_description(U, p["id"], "Alles rund ums Smarthome: Licht, Rollläden und Heizung im Haus." if LANG == "de" else "Everything about the smart home: lights, blinds and heating.")
 

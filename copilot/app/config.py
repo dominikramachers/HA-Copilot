@@ -51,7 +51,7 @@ def provider_of(model: str) -> str:
 
 
 def model_label(model: str) -> str:
-    """Lesbarer Name zu einer Modellkennung: ``claude-sonnet-5-5`` → ``Sonnet 5.5``, ``gpt-5.6-terra`` → ``GPT-5.6 Terra``; Unbekanntes bleibt wie eingetragen."""
+    """Lesbarer Name zu einer Modellkennung: ``claude-sonnet-5-6`` → ``Sonnet 5.6``, ``gpt-5.6-terra`` → ``GPT-5.6 Terra``; Unbekanntes bleibt wie eingetragen."""
     if provider_of(model) == "openai":
         parts = [p for p in model.split("-") if p]
         if parts and parts[0].lower() in ("gpt", "chatgpt") and len(parts) > 1:
@@ -86,7 +86,10 @@ class Profile:
     admin: bool = False  # Administrator der App (Übersicht „Alle Personen“); Administratoren von Home Assistant sind es ohnehin
 
 
-DEFAULT_MODELS = ("claude-opus-5-5", "claude-haiku-5-5")  # neben ``model`` wählbar
+DEFAULT_MODEL = "claude-sonnet-5-6"
+DEFAULT_MODELS = (DEFAULT_MODEL, "claude-opus-5-6", "claude-haiku-5-5")  # Claude-Modelle der Auswahl (``chat.claude_models``)
+# Abgelöste Kennungen → Nachfolger. Gilt nur, solange die alte Kennung nicht selbst in ``chat.claude_models`` steht.
+SUPERSEDED_MODELS = {"claude-sonnet-5-5": "claude-sonnet-5-6", "claude-opus-5-5": "claude-opus-5-6"}
 TITLE_MODEL = "claude-haiku-5-5"
 VOICE_MODEL = "claude-haiku-5-5"  # gesprochene Antworten: das schnelle Modell (bleibt immer Claude)
 AUTO_MODEL = "auto"  # in der Modellwahl: das in der App eingestellte Standard-Modell
@@ -110,10 +113,10 @@ class Settings:
     backend: str = "echo"  # "echo" (Test, keine Kosten) oder "claude"
     claude_oauth_token: str = field(default="", repr=False)
     anthropic_api_key: str = field(default="", repr=False)  # Alternative zum Abo-Token (Abrechnung über die Claude-Konsole)
-    model: str = "claude-sonnet-5-5"
+    model: str = DEFAULT_MODEL
     # Seit 0.45.0 nicht mehr einstellbar (feste Werte, ``parse_settings`` liest die alten Optionen nicht mehr):
     title_model: str = TITLE_MODEL
-    models: tuple[str, ...] = DEFAULT_MODELS  # zusätzlich wählbare Modelle (Standard ist ``model``)
+    models: tuple[str, ...] = DEFAULT_MODELS  # wählbare Claude-Modelle aus ``chat.claude_models`` (dazu immer ``model``)
     # ChatGPT / OpenAI als zweiter Anbieter für den Chat (global ein-/ausschaltbar, standardmäßig aus)
     openai_enabled: bool = False
     openai_chat_api_key: str = field(default="", repr=False)  # eigener Schlüssel für den Chat; leer = der Schlüssel aus „Bilder“
@@ -226,6 +229,11 @@ class Settings:
         if openai and not claude:
             claude = [self.model]
         return [{"id": m, "label": model_label(m), "provider": provider_of(m)} for m in dict.fromkeys(claude + openai)]
+
+    def model_replacements(self) -> dict[str, str]:
+        """Gespeicherte Modellwahlen, die auf den Nachfolger umzustellen sind (alt nicht mehr wählbar, neu wählbar)."""
+        known = {m["id"] for m in self.model_choices()}
+        return {old: new for old, new in SUPERSEDED_MODELS.items() if old not in known and new in known}
 
     def connector_level(self, profile: Profile) -> str:
         """Was darf diese Person bei Konnektoren? (none | use | own | global)"""
@@ -488,8 +496,22 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
     chat = _group(
         raw, "chat",
         "model, max_turns, memory_enabled, schedules_enabled, incognito_enabled, sharing, research_enabled, research_daily_limit, files_enabled, connector_access_default, "
-        "openai_enabled, openai_api_key, openai_key_expires, openai_models, openai_limit_month, usd_eur_rate",
+        "openai_enabled, openai_api_key, openai_key_expires, openai_models, openai_limit_month, usd_eur_rate, claude_models",
     )
+    claude_models_raw = chat.get("claude_models")
+    if claude_models_raw is None or (isinstance(claude_models_raw, str) and not claude_models_raw.strip()):
+        claude_models = DEFAULT_MODELS
+    else:
+        if isinstance(claude_models_raw, str):
+            claude_models_raw = re.split(r"[,;\s]+", claude_models_raw)
+        if not isinstance(claude_models_raw, list):
+            raise ConfigError("chat.claude_models muss eine Liste von Modellnamen sein (durch Komma getrennt)")
+        claude_models = tuple(dict.fromkeys(str(m).strip() for m in claude_models_raw if str(m).strip()))
+        for name in claude_models:
+            if not re.match(r"^claude-[A-Za-z0-9._-]{2,57}$", name):
+                raise ConfigError(f"chat.claude_models: {name!r} ist kein Claude-Modellname (z. B. claude-sonnet-5-6)")
+        if len(claude_models) > 6:
+            raise ConfigError("chat.claude_models: höchstens 6 Modelle")
     openai_models_raw = chat.get("openai_models")
     if openai_models_raw is None or (isinstance(openai_models_raw, str) and not openai_models_raw.strip()):
         openai_models = DEFAULT_OPENAI_MODELS
@@ -583,9 +605,15 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
     image_provider = str(images.get("provider") or "auto").strip().lower()
     if image_provider not in ("auto", "openai", "google"):
         raise ConfigError("images.provider muss auto, openai oder google sein")
-    model = str(chat.get("model") or "claude-sonnet-5-5").strip()
+    model = str(chat.get("model") or DEFAULT_MODEL).strip()
     if not re.match(r"^[A-Za-z0-9._-]{3,64}$", model):
         raise ConfigError("Ungültiger Modellname")
+    # Bestehende Installationen haben die frühere Vorgabe gespeichert: ohne eigenen Eintrag in der Liste gilt der Nachfolger.
+    if model in SUPERSEDED_MODELS and model not in claude_models:
+        log.info("chat.model: %s ist abgelöst, es gilt %s", model, SUPERSEDED_MODELS[model])
+        model = SUPERSEDED_MODELS[model]
+    # Titel und gesprochene Antworten: das Haiku der Liste, damit auch sie ohne Update aktuell gehalten werden können
+    haiku = next((m for m in claude_models if m.startswith("claude-haiku-")), TITLE_MODEL)
     restore = str(raw.get("restore_snapshot") or "").strip()
     if restore and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.sqlite3$", restore):
         raise ConfigError("restore_snapshot muss ein Dateiname aus dem Ordner snapshots sein (endet auf .sqlite3)")
@@ -673,6 +701,9 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         claude_oauth_token=claude_token,
         anthropic_api_key=api_key,
         model=model,
+        models=claude_models,
+        title_model=haiku,
+        voice_model=haiku,
         openai_enabled=bool(chat.get("openai_enabled", False)),
         openai_chat_api_key=str(chat.get("openai_api_key") or "").strip(),
         openai_chat_key_expires=_parse_date(chat.get("openai_key_expires"), "chat.openai_key_expires"),

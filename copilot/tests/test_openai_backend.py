@@ -89,7 +89,7 @@ def spec(name="ha_ping", handler=None, **kw) -> ToolSpec:
 # ------------------------------------------------------------------ Modellnamen und Konfiguration
 
 def test_provider_and_labels():
-    assert provider_of("gpt-5.6-terra") == "openai" and provider_of("o4-mini") == "openai" and provider_of("claude-opus-5-5") == "claude"
+    assert provider_of("gpt-5.6-terra") == "openai" and provider_of("o4-mini") == "openai" and provider_of("claude-opus-5-6") == "claude"
     assert provider_of("") == "claude" and provider_of("sonnet") == "claude"
     assert model_label("gpt-5.6-terra") == "GPT-5.6 Terra"
     assert model_label("gpt-5.6-sol") == "GPT-5.6 Sol"
@@ -106,7 +106,7 @@ def test_openai_is_off_by_default_and_needs_a_key():
     assert on_without_key.openai_active is False and all(c["provider"] == "claude" for c in on_without_key.model_choices())
     on = parse_settings({**RAW, "openai_enabled": True, "openai_chat_api_key": "sk-x"}, frozenset())
     assert on.openai_active is True
-    assert [c["id"] for c in on.model_choices()] == ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-sol"]
+    assert [c["id"] for c in on.model_choices()] == ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-sol"]
     assert [c["label"] for c in on.model_choices()][-3:] == ["GPT-5.6 Terra", "GPT-5.6 Luna", "GPT-5.6 Sol"]
     assert [c["provider"] for c in on.model_choices()][-3:] == ["openai"] * 3
 
@@ -124,7 +124,7 @@ def test_openai_model_list_and_limit_are_validated():
     assert s.openai_models == ("gpt-5.6-luna", "gpt-4o")
     assert parse_settings({**RAW, "openai_models": ""}, frozenset()).openai_models == ("gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-sol")
     with pytest.raises(ConfigError):
-        parse_settings({**RAW, "openai_models": "claude-opus-5-5"}, frozenset())
+        parse_settings({**RAW, "openai_models": "claude-opus-5-6"}, frozenset())
     with pytest.raises(ConfigError):
         parse_settings({**RAW, "openai_models": "gpt-a1, gpt-a2, gpt-a3, gpt-a4, gpt-a5, gpt-a6, gpt-a7"}, frozenset())
     assert parse_settings({**RAW, "openai_limit_month": 0}, frozenset()).openai_limit_month == 0
@@ -425,7 +425,7 @@ def test_router_picks_the_provider_by_model_and_keeps_chats_apart():
         fake = FakeOpenAI(answer("von OpenAI"), httpx.Response(200, json={"output": [message_item("Titel Eins")]}))
         router = RouterBackend(claude, fake.backend())
         assert "".join([p async for p in router.stream([], "Hi", "low")]) == "von Claude"
-        assert "".join([p async for p in router.stream([], "Hi", "low", model="claude-opus-5-5")]) == "von Claude"
+        assert "".join([p async for p in router.stream([], "Hi", "low", model="claude-opus-5-6")]) == "von Claude"
         assert len(fake.requests) == 0
         assert "".join([p async for p in router.stream([], "Hi", "low", model="gpt-5.6-sol")]) == "von OpenAI"
         assert len(claude.calls) == 2 and len(fake.requests) == 1
@@ -483,7 +483,7 @@ def test_me_lists_gpt_models_only_when_enabled(store):
         app, _ = gpt_app(store)
         me = jget(await asgi(app, "GET", "/api/me"))
         assert [m["id"] for m in me["models"]][-3:] == ["gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-sol"]
-        assert me["openai"] is True and me["user_model"] == "" and me["default_model"] == "claude-sonnet-5-5"
+        assert me["openai"] is True and me["user_model"] == "" and me["default_model"] == "claude-sonnet-5-6"
         app, _ = gpt_app(store, openai_enabled=False)
         me = jget(await asgi(app, "GET", "/api/me"))
         assert all(m["provider"] == "claude" for m in me["models"]) and me["openai"] is False
@@ -505,7 +505,7 @@ def test_gpt_chat_uses_the_gpt_model_and_counts_tokens(store):
         assert listed[chat]["model"] == "gpt-5.6-luna"
         # Claude-Chats zählen nichts und bekommen keinen Zähler
         other = await new_chat(app)
-        await asgi(app, "POST", f"/api/chats/{other}/send", {"content": "Hi", "model": "claude-sonnet-5-5"})
+        await asgi(app, "POST", f"/api/chats/{other}/send", {"content": "Hi", "model": "claude-sonnet-5-6"})
         assert "on_usage" not in backend.calls[-1]["kw"] and store.token_usage("adm01", month, "openai") == 1500
         usage = jget(await asgi(app, "GET", "/api/usage"))["openai"]
         assert usage == {"enabled": True, "month": month, "used": 1500, "limit": 3_000_000}
@@ -529,10 +529,10 @@ def test_auto_default_model_and_precedence(store):
         await asgi(app, "POST", f"/api/chats/{fresh}/send", {"content": "Hi"})
         assert backend.calls[-1]["model"] == "gpt-5.6-terra"
         # Die Wahl im Chat schlägt das Standardmodell der Person …
-        await asgi(app, "POST", f"/api/chats/{fresh}/send", {"content": "Nochmal", "model": "claude-opus-5-5"})
-        assert backend.calls[-1]["model"] == "claude-opus-5-5"
+        await asgi(app, "POST", f"/api/chats/{fresh}/send", {"content": "Nochmal", "model": "claude-opus-5-6"})
+        assert backend.calls[-1]["model"] == "claude-opus-5-6"
         await asgi(app, "POST", f"/api/chats/{fresh}/send", {"content": "Und weiter"})
-        assert backend.calls[-1]["model"] == "claude-opus-5-5"
+        assert backend.calls[-1]["model"] == "claude-opus-5-6"
         # … auch „Auto“ im Chat gilt, obwohl die Person ein anderes Standardmodell hat
         await asgi(app, "POST", f"/api/chats/{fresh}/send", {"content": "Hilf mir bitte mit einem Python-Skript für den Server", "model": "auto"})
         assert backend.calls[-1]["model"] is None
@@ -715,13 +715,13 @@ def test_switching_the_model_in_a_running_chat_keeps_the_history_and_tells_the_n
         app, backend = gpt_app(store)
         chat = await new_chat(app)
         # erste Nachricht mit gewähltem Modell: nichts zu übergeben
-        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Erste Frage", "model": "claude-opus-5-5"})
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Erste Frage", "model": "claude-opus-5-6"})
         assert "lief bisher" not in backend.calls[-1]["note"]
         # Wechsel auf ChatGPT: der bisherige Verlauf geht mit, das Modell erfährt vom Wechsel
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Zweite Frage", "model": "gpt-5.6-terra"})
         call = backend.calls[-1]
         assert call["model"] == "gpt-5.6-terra" and [m["content"] for m in call["history"]] == ["Erste Frage", "Antwort"]
-        assert "lief bisher mit Opus 5.5" in call["note"] and "GPT-5.6 Terra" in call["note"]
+        assert "lief bisher mit Opus 5.6" in call["note"] and "GPT-5.6 Terra" in call["note"]
         # nächste Nachricht ohne neue Wahl: kein weiterer Hinweis, das Modell bleibt
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Dritte Frage"})
         call = backend.calls[-1]
@@ -730,7 +730,7 @@ def test_switching_the_model_in_a_running_chat_keeps_the_history_and_tells_the_n
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Vierte Frage: schreib mir dazu ein Python-Skript", "model": "auto"})
         call = backend.calls[-1]
         assert call["model"] is None and len(call["history"]) == 6
-        assert "lief bisher mit GPT-5.6 Terra" in call["note"] and "Sonnet 5.5" in call["note"]
+        assert "lief bisher mit GPT-5.6 Terra" in call["note"] and "Sonnet 5.6" in call["note"]
         # dasselbe Modell erneut gewählt: kein Hinweis
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Fünfte Frage", "model": "auto"})
         assert "lief bisher" not in backend.calls[-1]["note"]
@@ -741,7 +741,7 @@ def test_switching_the_model_in_a_running_chat_keeps_the_history_and_tells_the_n
 def test_auto_sends_light_text_requests_to_chatgpt_and_technical_ones_to_claude(store):
     async def scenario():
         app, backend = gpt_app(store, backend=Recorder(tokens=100))
-        assert set(jget(await asgi(app, "GET", "/api/me"))["auto_models"]) == {"Haiku 5.5", "Sonnet 5.5", "GPT-5.6 Terra", "GPT-5.6 Luna"}  # kein Opus, kein größtes GPT
+        assert set(jget(await asgi(app, "GET", "/api/me"))["auto_models"]) == {"Haiku 5.5", "Sonnet 5.6", "GPT-5.6 Terra", "GPT-5.6 Luna"}  # kein Opus, kein größtes GPT
         chat = await new_chat(app)
         # Textanfrage: mittleres ChatGPT-Modell, Hinweis über der Antwort
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Schreib mir einen kurzen Geburtstagsgruß für Oma"})
@@ -808,13 +808,13 @@ def test_auto_uses_the_cheaper_model_with_a_notice_when_the_sonnet_limit_is_reac
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": question})
         assert backend.calls[-1]["model"] == "claude-haiku-5-5"  # nie Opus, sondern das günstigere Modell
         notes = _model_notes(jget(await asgi(app, "GET", f"/api/chats/{chat}/messages")))
-        assert len(notes) == 1 and "Wochenlimit für Sonnet" in notes[0] and "Haiku 5.5 statt Sonnet 5.5" in notes[0]
+        assert len(notes) == 1 and "Wochenlimit für Sonnet" in notes[0] and "Haiku 5.5 statt Sonnet 5.6" in notes[0]
         # nächste Nachricht im selben Chat: weiter das günstigere Modell, aber der Hinweis kommt nicht noch einmal
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Und wie teste ich das?"})
         assert backend.calls[-1]["model"] == "claude-haiku-5-5"
         assert len(_model_notes(jget(await asgi(app, "GET", f"/api/chats/{chat}/messages")))) == 1
         # ausdrücklich gewähltes Modell: Auto greift nicht ein
-        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi", "model": "claude-sonnet-5-5"})
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi", "model": "claude-sonnet-5-6"})
         assert backend.calls[-1]["model"] is None
 
     run(scenario())

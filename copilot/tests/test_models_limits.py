@@ -24,7 +24,7 @@ def run(coro):
 # ----------------------------------------------------------------------- Konfiguration
 
 def test_model_labels():
-    assert model_label("claude-sonnet-5-5") == "Sonnet 5.5"
+    assert model_label("claude-sonnet-5-6") == "Sonnet 5.6"
     assert model_label("claude-opus-4-1-20250805") == "Opus 4.1"
     assert model_label("claude-haiku-5") == "Haiku 5"
     assert model_label("sonnet") == "Sonnet"
@@ -33,14 +33,14 @@ def test_model_labels():
 
 def test_model_and_web_options():
     s = parse_settings(RAW, frozenset())
-    assert s.models == ("claude-opus-5-5", "claude-haiku-5-5") and s.web_access_default == "on" and s.title_model == "claude-haiku-5-5"  # feste Werte
-    assert [c["id"] for c in s.model_choices()] == ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]
+    assert s.models == ("claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5") and s.web_access_default == "on" and s.title_model == "claude-haiku-5-5"  # feste Werte
+    assert [c["id"] for c in s.model_choices()] == ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"]
     # alte Optionen werden nicht mehr gelesen
     old = parse_settings({**RAW, "models": "none", "web_access_default": "off", "title_model": "x-y-z"}, frozenset())
     assert old.models == s.models and old.web_access_default == "on" and old.title_model == "claude-haiku-5-5"
     # ist das Standard-Modell auch in der Liste, steht es nur einmal da
-    opus = parse_settings({**RAW, "model": "claude-opus-5-5"}, frozenset())
-    assert [c["id"] for c in opus.model_choices()] == ["claude-opus-5-5", "claude-haiku-5-5"]
+    opus = parse_settings({**RAW, "model": "claude-opus-5-6"}, frozenset())
+    assert [c["id"] for c in opus.model_choices()] == ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]
     profiles = [{**RAW["profiles"][0], "web_access": "off"}, RAW["profiles"][1]]
     s = parse_settings({**RAW, "profiles": profiles}, frozenset())
     assert s.web_level(s.profiles[0]) == "off" and s.web_level(s.profiles[1]) == "on"
@@ -139,10 +139,10 @@ def test_me_lists_models_and_web(store):
     async def scenario():
         app, _ = model_app(store)
         me = jget(await asgi(app, "GET", "/api/me"))
-        assert me["default_model"] == "claude-sonnet-5-5" and me["web"] is True and me["limits"] == []
+        assert me["default_model"] == "claude-sonnet-5-6" and me["web"] is True and me["limits"] == []
         assert me["models"] == [
-            {"id": "claude-sonnet-5-5", "label": "Sonnet 5.5", "provider": "claude"},
-            {"id": "claude-opus-5-5", "label": "Opus 5.5", "provider": "claude"},
+            {"id": "claude-sonnet-5-6", "label": "Sonnet 5.6", "provider": "claude"},
+            {"id": "claude-opus-5-6", "label": "Opus 5.6", "provider": "claude"},
             {"id": "claude-haiku-5-5", "label": "Haiku 5.5", "provider": "claude"},
         ]
         app, _ = model_app(store, models="none", web_access_default="off")
@@ -159,19 +159,19 @@ def test_model_choice_is_validated_remembered_per_chat_and_default_clears(store)
         other = await new_chat(app)
         bad = await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi", "model": "claude-gibtsnicht"})
         assert bad["status"] == 422 and jget(await asgi(app, "GET", f"/api/chats/{chat}/messages")) == []
-        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi", "model": "claude-opus-5-5"})
-        assert seen["calls"][-1]["model"] == "claude-opus-5-5"
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi", "model": "claude-opus-5-6"})
+        assert seen["calls"][-1]["model"] == "claude-opus-5-6"
         listed = {c["id"]: c for c in jget(await asgi(app, "GET", "/api/chats"))}
-        assert listed[chat]["model"] == "claude-opus-5-5" and listed[other]["model"] == ""
+        assert listed[chat]["model"] == "claude-opus-5-6" and listed[other]["model"] == ""
         # ohne Angabe bleibt das gemerkte Modell dieses Chats
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Nochmal"})
-        assert seen["calls"][-1]["model"] == "claude-opus-5-5"
+        assert seen["calls"][-1]["model"] == "claude-opus-5-6"
         await asgi(app, "POST", f"/api/chats/{other}/send", {"content": "Anderer Chat"})
         assert seen["calls"][-1]["model"] == "claude-haiku-5-5"  # Auto (0.67.0): kurze, leichte Nachricht → Haiku
         # Das Modell der App ausdrücklich wählen: keine Angabe ans Backend, bleibt aber gemerkt (Auto ist kein festes Modell mehr)
-        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Zurück", "model": "claude-sonnet-5-5"})
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Zurück", "model": "claude-sonnet-5-6"})
         assert seen["calls"][-1]["model"] is None
-        assert {c["id"]: c for c in jget(await asgi(app, "GET", "/api/chats"))}[chat]["model"] == "claude-sonnet-5-5"
+        assert {c["id"]: c for c in jget(await asgi(app, "GET", "/api/chats"))}[chat]["model"] == "claude-sonnet-5-6"
         # Auto ausdrücklich wählen löscht die Merkung
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hallo", "model": "auto"})
         assert seen["calls"][-1]["model"] == "claude-haiku-5-5"
@@ -188,7 +188,7 @@ def test_no_model_list_ignores_nothing_but_rejects_unknown(store):
     async def scenario():
         app, seen = model_app(store, models="none")
         chat = await new_chat(app)
-        assert (await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi", "model": "claude-opus-5-5"}))["status"] == 422
+        assert (await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi", "model": "claude-opus-5-6"}))["status"] == 422
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi"})
         assert seen["calls"][-1]["model"] is None
 
@@ -340,11 +340,11 @@ def collect(backend, **kw):
 
 
 def test_options_for_plain_web_and_tool_requests(tmp_path):
-    b = ClaudeSdkBackend("tok", "claude-sonnet-5-5", tmp_path)
+    b = ClaudeSdkBackend("tok", "claude-sonnet-5-6", tmp_path)
     plain = b._options("low")
-    assert plain.tools == [] and plain.disallowed_tools == ["*"] and plain.max_turns == 1 and plain.model == "claude-sonnet-5-5"
-    web = b._options("low", web=True, model="claude-opus-5-5")
-    assert web.tools == ["WebSearch"] and web.allowed_tools == ["WebSearch"] and not web.disallowed_tools and web.max_turns > 1 and web.model == "claude-opus-5-5"
+    assert plain.tools == [] and plain.disallowed_tools == ["*"] and plain.max_turns == 1 and plain.model == "claude-sonnet-5-6"
+    web = b._options("low", web=True, model="claude-opus-5-6")
+    assert web.tools == ["WebSearch"] and web.allowed_tools == ["WebSearch"] and not web.disallowed_tools and web.max_turns > 1 and web.model == "claude-opus-5-6"
     assert web.permission_mode == "dontAsk"
     from app.ha_tools import ToolSpec
 
@@ -370,8 +370,8 @@ def test_web_search_blocks_become_actions_and_limits_are_reported(monkeypatch, t
     seen: dict = {}
     sdk(monkeypatch, messages, seen)
     events, limits, counter = [], [], iter(range(1, 50))
-    backend = ClaudeSdkBackend("tok", "claude-sonnet-5-5", tmp_path)
-    text, err = collect(backend, web=True, record=events.append, next_id=lambda: next(counter), on_limit=limits.append, model="claude-opus-5-5")
+    backend = ClaudeSdkBackend("tok", "claude-sonnet-5-6", tmp_path)
+    text, err = collect(backend, web=True, record=events.append, next_id=lambda: next(counter), on_limit=limits.append, model="claude-opus-5-6")
     assert err is None and text == "Antwort"
     assert [(e["id"], e["label"], e["status"], e["kind"]) for e in events] == [
         (1, "Websuche: Pelletpreis Oktober 2026", "running", "web"), (1, "Websuche: Pelletpreis Oktober 2026", "ok", "web"),
@@ -379,7 +379,7 @@ def test_web_search_blocks_become_actions_and_limits_are_reported(monkeypatch, t
     ]
     assert events[-1]["note"] == "Die Suche ist fehlgeschlagen."
     assert limits == [{"status": "allowed_warning", "type": "five_hour", "resets_at": 1_900_000_000, "utilization": 0.81, "windows": {}}]
-    assert seen["options"].model == "claude-opus-5-5" and seen["options"].tools == ["WebSearch"]
+    assert seen["options"].model == "claude-opus-5-6" and seen["options"].tools == ["WebSearch"]
 
 
 def test_server_side_search_blocks_are_tracked_too():
@@ -402,11 +402,11 @@ def test_rate_limit_error_names_the_reset_time(monkeypatch, tmp_path):
         yield result(error=True, status=429)
 
     sdk(monkeypatch, messages, {})
-    text, err = collect(ClaudeSdkBackend("tok", "claude-sonnet-5-5", tmp_path))
+    text, err = collect(ClaudeSdkBackend("tok", "claude-sonnet-5-6", tmp_path))
     assert text == "" and err.resets_at == 1_900_000_000 and err.user_message == "Das Nutzungslimit deines Abos ist erreicht."
     # ohne Rücksetzzeit bleibt es bei der allgemeinen Meldung
     sdk(monkeypatch, lambda: iter([result(error=True, status=429)]), {})
-    _text, err = collect(ClaudeSdkBackend("tok", "claude-sonnet-5-5", tmp_path))
+    _text, err = collect(ClaudeSdkBackend("tok", "claude-sonnet-5-6", tmp_path))
     assert err.resets_at is None and "später" in err.user_message
 
 
@@ -418,8 +418,8 @@ def test_unavailable_model_gets_a_hint(monkeypatch, tmp_path):
         yield result(error=True)
 
     sdk(monkeypatch, messages, {})
-    _text, err = collect(ClaudeSdkBackend("tok", "claude-sonnet-5-5", tmp_path), model="claude-opus-5-5")
-    assert "claude-opus-5-5" in err.user_message and "nicht verfügbar" in err.user_message
+    _text, err = collect(ClaudeSdkBackend("tok", "claude-sonnet-5-6", tmp_path), model="claude-opus-5-6")
+    assert "claude-opus-5-6" in err.user_message and "nicht verfügbar" in err.user_message
     assert map_error("invalid_request") == "Die Anfrage wurde von Claude abgelehnt."
 
 
@@ -441,7 +441,7 @@ def test_probe_reports_the_limit_state_through_a_tiny_request(monkeypatch, tmp_p
 
     seen: dict = {}
     sdk(monkeypatch, messages, seen)
-    backend = ClaudeSdkBackend("tok", "claude-sonnet-5-5", tmp_path, title_model="claude-haiku-5-5")
+    backend = ClaudeSdkBackend("tok", "claude-sonnet-5-6", tmp_path, title_model="claude-haiku-5-5")
     got: list = []
     assert run(backend.probe_limits(got.append)) is True
     assert [g["type"] for g in got] == ["five_hour", "seven_day"] and got[0]["utilization"] == 0.4
@@ -455,12 +455,12 @@ def test_probe_reports_the_limit_state_through_a_tiny_request(monkeypatch, tmp_p
 def test_probe_error_becomes_a_backend_error(monkeypatch, tmp_path):
     sdk(monkeypatch, lambda: iter([result(error=True, status=500)]), {})
     with pytest.raises(BackendError):
-        run(ClaudeSdkBackend("tok", "claude-sonnet-5-5", tmp_path).probe_limits(lambda info: None))
+        run(ClaudeSdkBackend("tok", "claude-sonnet-5-6", tmp_path).probe_limits(lambda info: None))
 
 
 def test_subscription_means_token_without_api_key(tmp_path):
-    assert ClaudeSdkBackend("tok", "claude-sonnet-5-5", tmp_path).subscription is True
-    assert ClaudeSdkBackend("tok", "claude-sonnet-5-5", tmp_path, api_key="sk-ant-x").subscription is False  # der Schlüssel hat Vorrang
+    assert ClaudeSdkBackend("tok", "claude-sonnet-5-6", tmp_path).subscription is True
+    assert ClaudeSdkBackend("tok", "claude-sonnet-5-6", tmp_path, api_key="sk-ant-x").subscription is False  # der Schlüssel hat Vorrang
 
 
 def test_limit_info_reads_all_windows_from_unified_windows():

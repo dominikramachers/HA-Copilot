@@ -2527,6 +2527,19 @@ class Store:
             self._conn.execute("UPDATE profiles SET instructions = ? WHERE id = ?", (text, profile_id))
         return text
 
+    def replace_models(self, replacements: dict[str, str]) -> int:
+        """Gespeicherte Modellwahlen (Person, Chat, geplante Aufgabe) auf den Nachfolger umstellen; gibt die Anzahl zurück."""
+        changed = 0
+        with self._lock, self._conn:
+            for old, new in replacements.items():
+                for statement in (
+                    "UPDATE profiles SET default_model = ? WHERE default_model = ?",
+                    "UPDATE chats SET model = ? WHERE model = ?",
+                    "UPDATE schedules SET model = ? WHERE model = ?",
+                ):
+                    changed += self._conn.execute(statement, (new, old)).rowcount
+        return changed
+
     def profile_default_model(self, profile_id: str) -> str:
         """Standardmodell dieser Person für neue Chats; leer = Auto (das in der App eingestellte Modell)."""
         _require(profile_id)

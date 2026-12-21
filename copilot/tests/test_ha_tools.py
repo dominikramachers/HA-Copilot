@@ -549,7 +549,7 @@ def test_configuration_values_are_validated():
 def test_claude_backend_builds_tool_server_and_prompt(tmp_path):
     from app.backend import ClaudeSdkBackend, compose_system
 
-    backend = ClaudeSdkBackend("token", "claude-sonnet-5-5", tmp_path)
+    backend = ClaudeSdkBackend("token", "claude-sonnet-5-6", tmp_path)
     specs = box(FakeHa(), "execute").specs()
     options = backend._options("low", tools=specs)
     assert options.allowed_tools == [f"mcp__ki__{s.name}" for s in specs]

@@ -22,10 +22,10 @@ def test_option_is_read_and_validated():
 
 def test_claude_options_follow_the_limit(tmp_path):
     spec = [_noop_spec()]
-    default = ClaudeSdkBackend("token", "claude-sonnet-5-5", tmp_path)
+    default = ClaudeSdkBackend("token", "claude-sonnet-5-6", tmp_path)
     assert default._options("low", tools=spec).max_turns == 60
-    assert ClaudeSdkBackend("token", "claude-sonnet-5-5", tmp_path, max_turns=12)._options("low", tools=spec).max_turns == 12
-    unlimited = ClaudeSdkBackend("token", "claude-sonnet-5-5", tmp_path, max_turns=0)
+    assert ClaudeSdkBackend("token", "claude-sonnet-5-6", tmp_path, max_turns=12)._options("low", tools=spec).max_turns == 12
+    unlimited = ClaudeSdkBackend("token", "claude-sonnet-5-6", tmp_path, max_turns=0)
     assert unlimited._options("low", tools=spec).max_turns is None  # das Programm zählt dann nicht mit
     # Ohne Werkzeuge bleibt es bei einer Runde, auch bei „unbegrenzt“
     assert unlimited._options("low").max_turns == 1
