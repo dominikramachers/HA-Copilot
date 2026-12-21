@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.70.7
 
 Alle Werkzeuge verbundener Dienste lassen sich aufrufen, Auto weicht bei erreichtem Limit auf günstigere Modelle aus und nimmt nie Opus, der Chat läuft beim Schreiben einer langen Antwort zuverlässig mit, und die KI kann ihre Seiten und Grafiken jetzt selbst ansehen.
 
