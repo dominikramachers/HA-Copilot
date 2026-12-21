@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.70.8
 
 Claude-Modelle lassen sich in der Konfiguration eintragen, Sonnet und Opus sind auf 5.6.
 
