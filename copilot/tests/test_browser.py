@@ -42,7 +42,7 @@ def test_real_capture_reports_page_errors_and_blocks_the_network():
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert (info["width"], info["height"]) == (390, 844)
     text = " ".join(info["problems"])
-    assert "Skriptfehler" in text and "example.com" in text
+    assert "Skriptfehler" in text and any(p.endswith("https://example.com/y.png") for p in info["problems"])
     assert info["blocked_requests"] >= 2
 
 
