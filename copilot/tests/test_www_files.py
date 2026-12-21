@@ -203,7 +203,7 @@ def test_windows_line_endings_stay_and_hidden_characters_show(home, tmp_path):
 
 def test_claude_process_does_not_expand_file_references(tmp_path):
     """Das CLI darf keine Dateien selbst an eine Anfrage hängen; Dateien gibt es nur über die geprüften Werkzeuge."""
-    backend = ClaudeSdkBackend("token", "claude-sonnet-5-5", tmp_path)
+    backend = ClaudeSdkBackend("token", "claude-sonnet-5-6", tmp_path)
     for kwargs in ({}, {"web": True}):
         assert backend._options("low", **kwargs).env["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1"
 

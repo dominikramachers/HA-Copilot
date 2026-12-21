@@ -13,7 +13,7 @@ def spec(name: str, extern: bool = False, chars: int = 10, rare: bool = False) -
 
 
 def options(tmp_path, tools, web=False):
-    return ClaudeSdkBackend("token", "claude-sonnet-5-5", tmp_path)._options("low", tools=tools, web=web)
+    return ClaudeSdkBackend("token", "claude-sonnet-5-6", tmp_path)._options("low", tools=tools, web=web)
 
 
 def test_few_connector_tools_stay_loaded(tmp_path):

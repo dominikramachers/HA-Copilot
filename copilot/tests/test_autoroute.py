@@ -3,29 +3,29 @@
 from app import autoroute as ar
 from app.autoroute import LIGHT, NORMAL, STRONG
 
-TIERS = ar.Tiers.from_choices("claude-sonnet-5-5", ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "gpt-5.6-sol"])
+TIERS = ar.Tiers.from_choices("claude-sonnet-5-6", ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "gpt-5.6-sol"])
 
 
 def test_tiers_from_choices_and_fallback():
-    assert TIERS == ar.Tiers("claude-haiku-5-5", "claude-sonnet-5-5")
-    only = ar.Tiers.from_choices("claude-sonnet-5-5", ["claude-sonnet-5-5", "gpt-5.6-terra"])
-    assert only.model(LIGHT) == only.model(STRONG) == "claude-sonnet-5-5"  # fehlt ein Modell, gilt das normale; nie OpenAI
+    assert TIERS == ar.Tiers("claude-haiku-5-5", "claude-sonnet-5-6")
+    only = ar.Tiers.from_choices("claude-sonnet-5-6", ["claude-sonnet-5-6", "gpt-5.6-terra"])
+    assert only.model(LIGHT) == only.model(STRONG) == "claude-sonnet-5-6"  # fehlt ein Modell, gilt das normale; nie OpenAI
 
 
 def test_auto_never_picks_an_expensive_model():
     # Opus steht zur Wahl, wird aber auf keiner Stufe genommen, auch nicht für anspruchsvolle Anfragen
-    assert {TIERS.model(level) for level in (LIGHT, NORMAL, STRONG)} == {"claude-haiku-5-5", "claude-sonnet-5-5"}
+    assert {TIERS.model(level) for level in (LIGHT, NORMAL, STRONG)} == {"claude-haiku-5-5", "claude-sonnet-5-6"}
     hard = ar.route("Analysiere bitte die Firewall-Regeln und schlage eine bessere Struktur der Zonen vor", TIERS, effort="high")
-    assert hard.level == STRONG and hard.model == "claude-sonnet-5-5"
-    assert ar.route("x", TIERS, research=True).model == "claude-sonnet-5-5"
+    assert hard.level == STRONG and hard.model == "claude-sonnet-5-6"
+    assert ar.route("x", TIERS, research=True).model == "claude-sonnet-5-6"
     # Ist Opus als Standardmodell der App eingestellt, nimmt Auto trotzdem Sonnet (sonst Haiku)
-    assert ar.Tiers.from_choices("claude-opus-5-5", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]).normal == "claude-sonnet-5-5"
-    assert ar.Tiers.from_choices("claude-opus-5-5", ["claude-opus-5-5", "claude-haiku-5-5"]).normal == "claude-haiku-5-5"
+    assert ar.Tiers.from_choices("claude-opus-5-6", ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]).normal == "claude-sonnet-5-6"
+    assert ar.Tiers.from_choices("claude-opus-5-6", ["claude-opus-5-6", "claude-haiku-5-5"]).normal == "claude-haiku-5-5"
     # bei OpenAI nie das letzte (größte) Modell der Liste
     gpt = ar.openai_tiers(["gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-sol"])
     assert gpt == ar.Tiers("gpt-5.6-terra", "gpt-5.6-luna")
     assert {gpt.model(level) for level in (LIGHT, NORMAL, STRONG)} == {"gpt-5.6-terra", "gpt-5.6-luna"}
-    assert ar.family_of("claude-opus-5-5") == "opus" and ar.family_of("gpt-5.6-sol") == "" and ar.is_expensive("claude-fable-5-2")
+    assert ar.family_of("claude-opus-5-6") == "opus" and ar.family_of("gpt-5.6-sol") == "" and ar.is_expensive("claude-fable-5-2")
 
 
 def test_light_requests():
@@ -103,48 +103,48 @@ def test_blocked_reads_only_reached_limits():
 
 def test_sonnet_limit_falls_back_to_the_cheaper_haiku():
     blocked = ar.Blocked(families=frozenset({"sonnet"}))
-    out = ar.apply_limits(_choice("claude-sonnet-5-5"), TIERS, GPT, blocked)
-    assert (out.model, out.provider, out.wanted, out.limit) == ("claude-haiku-5-5", "claude", "claude-sonnet-5-5", "family")
+    out = ar.apply_limits(_choice("claude-sonnet-5-6"), TIERS, GPT, blocked)
+    assert (out.model, out.provider, out.wanted, out.limit) == ("claude-haiku-5-5", "claude", "claude-sonnet-5-6", "family")
     # Haiku ist vom Limit für Sonnet nicht betroffen, Opus wird nie als Ausweg genommen
     assert ar.apply_limits(_choice("claude-haiku-5-5", LIGHT), TIERS, GPT, blocked).limit == ""
-    assert ar.apply_limits(_choice("claude-sonnet-5-5"), TIERS, GPT, ar.Blocked(families=frozenset({"opus"}))).limit == ""
+    assert ar.apply_limits(_choice("claude-sonnet-5-6"), TIERS, GPT, ar.Blocked(families=frozenset({"opus"}))).limit == ""
 
 
 def test_family_limit_without_a_cheaper_model_goes_to_chatgpt_or_stays():
-    only_sonnet = ar.Tiers.from_choices("claude-sonnet-5-5", ["claude-sonnet-5-5"])
+    only_sonnet = ar.Tiers.from_choices("claude-sonnet-5-6", ["claude-sonnet-5-6"])
     blocked = ar.Blocked(families=frozenset({"sonnet"}))
-    out = ar.apply_limits(_choice("claude-sonnet-5-5"), only_sonnet, GPT, blocked)
+    out = ar.apply_limits(_choice("claude-sonnet-5-6"), only_sonnet, GPT, blocked)
     assert (out.model, out.provider, out.limit) == ("gpt-5.6-luna", "openai", "claude")
-    assert ar.apply_limits(_choice("claude-sonnet-5-5"), only_sonnet, None, blocked).limit == ""  # nichts Besseres: Wahl bleibt
+    assert ar.apply_limits(_choice("claude-sonnet-5-6"), only_sonnet, None, blocked).limit == ""  # nichts Besseres: Wahl bleibt
 
 
 def test_claude_limit_moves_to_chatgpt_but_never_when_that_is_spent_too():
     blocked = ar.Blocked(claude=True)
     out = ar.apply_limits(_choice("claude-haiku-5-5", LIGHT), TIERS, GPT, blocked)
     assert (out.model, out.provider, out.wanted, out.limit) == ("gpt-5.6-terra", "openai", "claude-haiku-5-5", "claude")
-    assert ar.apply_limits(_choice("claude-sonnet-5-5", STRONG), TIERS, GPT, blocked).model == "gpt-5.6-luna"  # nie das größte Modell
-    assert ar.apply_limits(_choice("claude-sonnet-5-5"), TIERS, None, blocked).limit == ""  # ChatGPT aus: der Fehler erscheint wie sonst
+    assert ar.apply_limits(_choice("claude-sonnet-5-6", STRONG), TIERS, GPT, blocked).model == "gpt-5.6-luna"  # nie das größte Modell
+    assert ar.apply_limits(_choice("claude-sonnet-5-6"), TIERS, None, blocked).limit == ""  # ChatGPT aus: der Fehler erscheint wie sonst
     both = ar.Blocked(claude=True, openai=True)
-    assert ar.apply_limits(_choice("claude-sonnet-5-5"), TIERS, GPT, both).limit == ""
+    assert ar.apply_limits(_choice("claude-sonnet-5-6"), TIERS, GPT, both).limit == ""
 
 
 def test_chatgpt_monthly_limit_falls_back_to_claude_at_the_same_level():
     blocked = ar.Blocked(openai=True)
     out = ar.apply_limits(_choice("gpt-5.6-luna", NORMAL, "openai"), TIERS, GPT, blocked)
-    assert (out.model, out.provider, out.wanted, out.limit) == ("claude-sonnet-5-5", "claude", "gpt-5.6-luna", "openai")
+    assert (out.model, out.provider, out.wanted, out.limit) == ("claude-sonnet-5-6", "claude", "gpt-5.6-luna", "openai")
     assert ar.apply_limits(_choice("gpt-5.6-terra", LIGHT, "openai"), TIERS, GPT, blocked).model == "claude-haiku-5-5"
-    assert ar.apply_limits(_choice("claude-sonnet-5-5"), TIERS, GPT, blocked).limit == ""  # Claude-Wahl bleibt unberührt
+    assert ar.apply_limits(_choice("claude-sonnet-5-6"), TIERS, GPT, blocked).limit == ""  # Claude-Wahl bleibt unberührt
 
 
 def test_limit_notice_is_shown_once_per_case():
     mem = ar.AutoMemory(limit=2)
     key = ("a", "1")
-    fell = ar.Choice("claude-haiku-5-5", LIGHT, "claude", wanted="claude-sonnet-5-5", limit="family")
+    fell = ar.Choice("claude-haiku-5-5", LIGHT, "claude", wanted="claude-sonnet-5-6", limit="family")
     assert mem.limit_noted(key, fell) is False
     mem.note_limit(key, fell)
     assert mem.limit_noted(key, fell) is True  # gleicher Fall: kein zweiter Hinweis
     assert mem.limit_noted(key, ar.Choice("gpt-5.6-terra", LIGHT, "openai", wanted="claude-haiku-5-5", limit="claude")) is False  # anderer Fall
-    assert mem.limit_noted(key, ar.Choice("claude-sonnet-5-5", NORMAL, "claude")) is True  # Limit vorbei: Merkung weg
+    assert mem.limit_noted(key, ar.Choice("claude-sonnet-5-6", NORMAL, "claude")) is True  # Limit vorbei: Merkung weg
     assert mem.limit_noted(key, fell) is False  # und beim nächsten Limit wieder ein Hinweis
     mem.note_limit(("a", "2"), fell); mem.note_limit(("a", "3"), fell); mem.note_limit(("a", "4"), fell)
     assert mem.limit_noted(("a", "2"), fell) is False  # begrenzt wie die Stufenmerkung

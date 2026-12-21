@@ -266,7 +266,7 @@ def test_claude_backend_sends_image_as_content_block(tmp_path, monkeypatch):
         lambda *, prompt, options=None: real_query(prompt=prompt, options=options, transport=FakeTransport()),
     )
 
-    backend = ClaudeSdkBackend("token", "claude-sonnet-5-5", tmp_path)
+    backend = ClaudeSdkBackend("token", "claude-sonnet-5-6", tmp_path)
     files = att.parse([("foto.png", b64(PNG)), ("doc.pdf", b64(PDF)), ("n.txt", b64(MARKER.encode()))])
 
     async def run():

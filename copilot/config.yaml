@@ -49,7 +49,8 @@ options:
     anthropic_api_key: ""
     claude_oauth_token: ""
     claude_token_expires: ""
-    model: claude-sonnet-5-5
+    model: claude-sonnet-5-6
+    claude_models: "claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5"
     max_turns: 60
     memory_enabled: true
     schedules_enabled: true
@@ -134,6 +135,7 @@ schema:
     claude_oauth_token: password?
     claude_token_expires: str?
     model: str?
+    claude_models: str?
     max_turns: int(0,1000)?
     memory_enabled: bool?
     schedules_enabled: bool?

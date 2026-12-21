@@ -64,7 +64,10 @@ configuration:
         description: Date (YYYY-MM-DD) for the reminder in the app.
       model:
         name: Default model
-        description: Model for new chats, e.g. claude-sonnet-5-5. Users can switch it per chat (Opus and Haiku are offered as well).
+        description: Model for new chats, e.g. claude-sonnet-5-6. Users can switch it per chat (the Claude models are offered).
+      claude_models:
+        name: Claude models
+        description: 'Claude models offered in the chat (6 at most), separated by commas. Default: claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5. The default model is always offered. The first Haiku in the list writes titles and speaks. Empty: default list.'
       max_turns:
         name: Steps per answer (0 = unlimited)
         description: 'How many steps (tool calls, e.g. in Home Assistant, through connectors or on the web) the AI may take in a single answer at most (default 60, 0 = unlimited). When the limit is reached, the answer ends with a note; changes already made stay, and typing "continue" in the chat lets the AI carry on. With 0 only the time limit of the answer applies. A higher value can mean more usage.'

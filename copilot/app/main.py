@@ -990,6 +990,8 @@ def register_chat_routes(
     if scheduler is not None:
         scheduler.phone_services = notifier.selected  # geplante Aufgaben melden an dieselben Geräte
     model_ids = {m["id"] for m in settings.model_choices()}
+    if moved := store.replace_models(settings.model_replacements()):
+        log.info("Gespeicherte Modellwahlen auf den Nachfolger umgestellt: %d", moved)
     server_hub = serverlib.hub_for(store, settings, SERVER_DIR, AGENT_BIN_DIR)
 
     def user_default_model(profile_id: str) -> str:
