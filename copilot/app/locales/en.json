@@ -664,6 +664,7 @@
  "Artefakt anlegen: {title}": "Create artifact: {title}",
  "Artefakt ändern: {title}": "Change artifact: {title}",
  "Artefakt lesen: {title}": "Read artifact: {title}",
+ "Artefakt ansehen: {title}": "View artifact: {title}",
  "Der Titel enthält ungültige Zeichen.": "The title contains invalid characters.",
  "Diese Version gibt es nicht mehr.": "This version no longer exists.",
  "Es gibt nichts zu speichern.": "There is nothing to save.",

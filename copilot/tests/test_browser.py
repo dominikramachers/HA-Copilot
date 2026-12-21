@@ -1,0 +1,55 @@
+"""Browser im Add-on: Argumente, fehlender Browser und (wenn ein Chrome da ist) eine echte Aufnahme ohne Netzwerk."""
+import asyncio
+import shutil
+
+import pytest
+
+from app import browser
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_arguments_are_checked_before_anything_starts():
+    with pytest.raises(browser.BrowserError, match="leer"):
+        browser._check_args("  ", "desktop", None, None, False)
+    with pytest.raises(browser.BrowserError, match="zu groß"):
+        browser._check_args("x" * (browser.MAX_HTML_BYTES + 1), "desktop", None, None, False)
+    with pytest.raises(browser.BrowserError, match="device"):
+        browser._check_args("<p>x</p>", "tv", None, None, False)
+    with pytest.raises(browser.BrowserError, match="width"):
+        browser._check_args("<p>x</p>", "desktop", 50, None, False)
+    assert browser._check_args("<p>x</p>", "phone", None, None, False) == (390, 844, True)
+    assert browser._check_args("<p>x</p>", "desktop", 900, 500, False) == (900, 500, False)
+
+
+def test_without_a_browser_the_message_is_honest(monkeypatch):
+    monkeypatch.setattr(browser, "chrome_path", lambda: None)
+    assert browser.available() is False
+    with pytest.raises(browser.BrowserError, match="kein Browser"):
+        run(browser.screenshot("<p>x</p>"))
+
+
+needs_chrome = pytest.mark.skipif(not browser.available(), reason="kein Chromium/Chrome installiert")
+
+
+@needs_chrome
+def test_real_capture_reports_page_errors_and_blocks_the_network():
+    html = ('<!doctype html><body style="margin:0;background:#c00"><h1>Hallo</h1><img src="http://127.0.0.1:9/x.png">'
+            '<img src="https://example.com/y.png"><script>nope()</script></body>')
+    data, info = run(browser.screenshot(html, device="phone"))
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert (info["width"], info["height"]) == (390, 844)
+    text = " ".join(info["problems"])
+    assert "Skriptfehler" in text and "example.com" in text
+    assert info["blocked_requests"] >= 2
+
+
+@needs_chrome
+def test_real_capture_of_a_tall_page_and_a_hanging_script(monkeypatch):
+    data, info = run(browser.screenshot('<body style="margin:0"><div style="height:2000px;background:#036"></div>', full_page=True))
+    assert info["page_height"] == 2000 and info["height"] == 2000 and not info["cut"]
+    monkeypatch.setattr(browser, "TOTAL_TIMEOUT", 6)
+    with pytest.raises(browser.BrowserError, match="zu lange"):
+        run(browser.screenshot("<script>while(true){}</script>"))

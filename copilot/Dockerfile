@@ -46,6 +46,11 @@ RUN (apt-get update && apt-get install -y --no-install-recommends libcairo2 && r
 RUN (apt-get update && apt-get install -y --no-install-recommends libreoffice-writer libreoffice-impress fonts-crosextra-carlito fonts-dejavu-core && rm -rf /var/lib/apt/lists/*) \
     || echo "Hinweis: LibreOffice nicht installiert, die Vorschau gibt es dann nur fuer PDF und Bilder"
 
+# Browser fuer Bildschirmfotos: die KI sieht damit ihre Seiten und Grafiken (artifact_view) und kann Layoutfehler selbst beheben. Chromium laeuft nur
+# waehrend einer Aufnahme, ohne Netzwerk, und kostet im Image rund 400 MB. Optional: fehlt er, entfaellt nur das Ansehen, alles andere laeuft weiter.
+RUN (apt-get update && apt-get install -y --no-install-recommends chromium fonts-noto-color-emoji && rm -rf /var/lib/apt/lists/*) \
+    || echo "Hinweis: Chromium nicht installiert, die KI kann ihre Seiten dann nicht als Bild ansehen"
+
 COPY --from=agent /out /opt/copilot/agent-bin
 COPY app ./app
 COPY run.sh /run.sh

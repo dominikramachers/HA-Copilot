@@ -312,3 +312,100 @@ def test_mermaid_frame_is_sealed_and_ships_the_library(client):
     assert "sandbox allow-scripts" in csp and "default-src 'none'" in csp
     assert "connect-src" not in csp and "allow-same-origin" not in csp
     assert "http" not in csp
+
+
+# ------------------------------------------------------------------ Ansehen im Browser (artifact_view)
+def _png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (8, 6), (200, 30, 30)).save(out, "PNG")
+    return out.getvalue()
+
+
+PNG = _png()
+
+
+def viewer(store, chat, shoot, can_view=True):
+    events = []
+    ids = iter(range(1, 100))
+    tools = art.ArtifactToolbox(store, "adm01", chat, record=events.append, next_id=lambda: next(ids), can_view=can_view, shoot=shoot)
+    return tools, events
+
+
+def test_view_is_only_offered_when_a_browser_exists(store, chat):
+    async def never(*a, **k):
+        raise AssertionError
+    assert "artifact_view" in [s.name for s in viewer(store, chat, never)[0].specs()]
+    assert "artifact_view" not in [s.name for s in viewer(store, chat, never, can_view=False)[0].specs()]
+    assert "artifact_view" not in art.rules_note([])
+    assert "artifact_view" in art.rules_note([], True)
+
+
+def test_view_stores_a_picture_card_and_gives_the_ai_the_image(store, chat):
+    calls = []
+
+    async def shoot(html, **kw):
+        calls.append((html, kw))
+        return PNG, {"width": 390, "height": 844, "problems": ["Skriptfehler: x is not defined"], "blocked_requests": 0}
+
+    tools, events = viewer(store, chat, shoot)
+    run(tools.create({"title": "Startseite", "kind": "html", "content": "<!doctype html><p>Hallo</p>"}))
+    art_id = store.artifact_list("adm01", chat)[0]["id"]
+    result = run(tools.view({"id": art_id, "device": "phone", "dark": True, "full_page": True}))
+    assert calls[0][1]["device"] == "phone" and calls[0][1]["dark"] is True and calls[0][1]["full_page"] is True
+    assert "Skriptfehler: x is not defined" in result.text and "dunkel" in result.text
+    assert result.images and result.images[0][1].startswith("image/")
+    card = events[-1]["file"]
+    assert card["image"] and card["name"] == "startseite-ansicht.png" and card["engine"] == "screen" and (card["w"], card["h"]) == (390, 844)
+    assert events[-1]["kind"] == "file-read" and events[-1]["status"] == "ok"
+    assert store.outfile_bytes("adm01", chat, "startseite-ansicht.png") == PNG
+    run(tools.view({"id": art_id}))  # zweite Ansicht: neuer Name, die erste bleibt
+    assert events[-1]["file"]["name"] == "startseite-ansicht-2.png"
+
+
+def test_view_wraps_svg_and_refuses_other_kinds_and_foreign_artifacts(store, chat):
+    seen = []
+
+    async def shoot(html, **kw):
+        seen.append(html)
+        return PNG, {"width": 2, "height": 2, "problems": []}
+
+    tools, events = viewer(store, chat, shoot)
+    run(tools.create({"title": "Logo", "kind": "svg", "content": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'}))
+    run(tools.create({"title": "Notiz", "kind": "markdown", "content": "# x"}))
+    items = {a["title"]: a["id"] for a in store.artifact_list("adm01", chat)}
+    run(tools.view({"id": items["Logo"]}))
+    assert seen[0].startswith("<!doctype html>") and "<svg" in seen[0]
+    with pytest.raises(ToolError, match="nur bei HTML"):
+        run(tools.view({"id": items["Notiz"]}))
+    with pytest.raises(ToolError, match="nicht"):
+        run(tools.view({"id": "0123456789ab"}))
+    other = store.create_chat("adm01", "Anderer", None)["id"]
+    other_tools, _ = viewer(store, other, shoot)
+    with pytest.raises(ToolError, match="nicht"):
+        run(other_tools.view({"id": items["Logo"]}))
+    assert events[-1]["status"] == "error"
+
+
+def test_view_turns_browser_errors_into_tool_errors_and_limits_each_answer(store, chat):
+    async def broken(html, **kw):
+        raise art.browser.BrowserError("Die Aufnahme hat zu lange gedauert.")
+
+    tools, events = viewer(store, chat, broken)
+    run(tools.create({"title": "Seite", "kind": "html", "content": "<p>x</p>"}))
+    art_id = store.artifact_list("adm01", chat)[0]["id"]
+    with pytest.raises(ToolError, match="zu lange"):
+        run(tools.view({"id": art_id}))
+    assert events[-1]["status"] == "error"
+
+    async def fine(html, **kw):
+        return PNG, {"width": 2, "height": 2, "problems": []}
+
+    tools, _ = viewer(store, chat, fine)
+    for _ in range(art.MAX_VIEWS_PER_RUN):
+        run(tools.view({"id": art_id}))
+    with pytest.raises(ToolError, match="höchstens"):
+        run(tools.view({"id": art_id}))

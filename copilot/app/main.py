@@ -3451,8 +3451,12 @@ def register_chat_routes(
         specs += context.specs()
         artifact_note = ""
         if not spoken:
-            specs += artifactlib.ArtifactToolbox(store, profile.id, chat_id, record=run.push, next_id=run.next_tool_id).specs()
-            artifact_note = artifactlib.rules_note(store.artifact_list(profile.id, chat_id))
+            artifact_box = artifactlib.ArtifactToolbox(
+                store, profile.id, chat_id, record=run.push, next_id=run.next_tool_id,
+                keep_days=settings.image_keep_days, can_view=settings.files_enabled and artifactlib.browser.available(),
+            )
+            specs += artifact_box.specs()
+            artifact_note = artifactlib.rules_note(store.artifact_list(profile.id, chat_id), artifact_box.can_view)
         if settings.files_enabled and not spoken:
             specs += OutboxToolbox(
                 store, profile.id, chat_id, record=run.push, next_id=run.next_tool_id,

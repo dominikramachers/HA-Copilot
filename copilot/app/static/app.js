@@ -5284,7 +5284,7 @@ function imageUrl(file) {
 
 const IMAGE_ENGINES = { openai: "OpenAI", google: "Google" };
 function imageInfo(file) {
-  const bits = [file.engine === "svg" ? tr("gezeichnet (SVG)") : IMAGE_ENGINES[file.engine] || ""];
+  const bits = [file.engine === "svg" ? tr("gezeichnet (SVG)") : file.engine === "screen" ? tr("Bildschirmfoto") : IMAGE_ENGINES[file.engine] || ""];
   if (file.version > 1) bits.push(tr("Version {0}", file.version));
   if (file.w && file.h) bits.push(`${file.w}×${file.h}`);
   return bits.filter(Boolean).join(" · ");

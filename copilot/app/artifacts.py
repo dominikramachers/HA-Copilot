@@ -14,10 +14,11 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from . import browser, preview
 from .db import Store
-from .ha_tools import ToolError, ToolSpec
+from .ha_tools import ToolError, ToolResult, ToolSpec
 from .i18n import tr
-from .images import ImageError, check_svg
+from .images import MAX_PROFILE_BYTES, ImageError, check_svg, slug
 
 KINDS = ("html", "svg", "markdown", "code", "mermaid")
 TITLE_MAX = 80
@@ -25,6 +26,7 @@ CONTENT_MAX = 150_000
 MAX_PER_CHAT = 30
 MAX_EDITS = 30
 NOTE_MAX = 200
+MAX_VIEWS_PER_RUN = 8  # Bildschirmfotos je Antwort: die Schleife „ändern, ansehen, ändern“ darf nicht ausufern
 LANGUAGE_RE = re.compile(r"^[a-z0-9+#._-]{1,20}$")
 MIME = {"html": "text/html", "svg": "image/svg+xml", "markdown": "text/markdown", "code": "text/plain", "mermaid": "text/plain"}
 LANG_EXT = {
@@ -45,9 +47,17 @@ RULES = (
 )
 
 
-def rules_note(items: list[dict]) -> str:
+VIEW_RULES = (
+    " Eine HTML-Seite oder SVG-Grafik kannst du dir mit artifact_view ansehen (echter Browser, Bild kommt zu dir und als Karte in den Chat). "
+    "Tu das nach dem Anlegen und nach größeren Änderungen, vor allem bei Oberflächen, Dashboards und Grafiken, und behebe klare Fehler wie "
+    "abgeschnittenen oder überlappenden Text, leere Flächen oder kaputtes Layout, höchstens zwei Verbesserungsrunden. Bei kleinen Änderungen reicht der Quelltext. "
+    "Prüfe bei Seiten für Handy oder Tablet mit device=phone bzw. tablet."
+)
+
+
+def rules_note(items: list[dict], can_view: bool = False) -> str:
     """Absatz für die Systemanweisung: die Regeln und die Artefakte dieses Chats (Kennung, Titel, Art, Version)."""
-    text = RULES
+    text = RULES + (VIEW_RULES if can_view else "")
     if items:
         lines = [
             f"- {a['id']}: „{a['title']}“ ({a['kind']}{'/' + a['language'] if a['language'] else ''}, Version {a['version']}"
@@ -106,17 +116,24 @@ def apply_edits(text: str, edits: Any) -> str:
 class ArtifactToolbox:
     """Werkzeuge ``artifact_create``, ``artifact_update`` und ``artifact_read`` für genau eine Antwort in einem Chat."""
 
-    def __init__(self, store: Store, profile_id: str, chat_id: str, *, record: Callable[[dict], None], next_id: Callable[[], int]) -> None:
+    def __init__(self, store: Store, profile_id: str, chat_id: str, *, record: Callable[[dict], None], next_id: Callable[[], int],
+                 keep_days: int = 14, can_view: bool | None = None, shoot=None) -> None:
         self.store = store
         self.profile_id = profile_id
         self.chat_id = chat_id
         self._record = record
         self._next_id = next_id
+        self.keep_days = keep_days
+        self.can_view = browser.available() if can_view is None else can_view
+        self._shoot = shoot or browser.screenshot  # in Tests austauschbar
+        self._views = 0
 
-    def _event(self, tid: int, label: str, status: str, note: str = "", artifact: dict | None = None) -> None:
-        event: dict[str, Any] = {"type": "tool", "id": tid, "label": label, "status": status, "kind": "artifact", "note": note}
+    def _event(self, tid: int, label: str, status: str, note: str = "", artifact: dict | None = None, kind: str = "artifact", file: dict | None = None) -> None:
+        event: dict[str, Any] = {"type": "tool", "id": tid, "label": label, "status": status, "kind": kind, "note": note}
         if artifact:
             event["artifact"] = artifact
+        if file:
+            event["file"] = file
         self._record(event)
 
     @staticmethod
@@ -188,8 +205,89 @@ class ArtifactToolbox:
         info = f"Artefakt {art_id}, „{found['title']}“ ({found['kind']}), Version {found['version']} von {found['latest']}:\n"
         return info + found["content"]
 
+    async def view(self, args: dict) -> ToolResult:
+        """Ein HTML- oder SVG-Artefakt im Browser rendern: Bildschirmfoto für die KI und als Bildkarte im Chat."""
+        art_id = str(args.get("id") or "").strip()
+        found = self.store.artifact_get(self.profile_id, art_id) if re.fullmatch(r"[0-9a-f]{12}", art_id) else None
+        label = tr("Artefakt ansehen: {title}", title=(found["title"] if found else art_id)[:50])
+        tid = self._next_id()
+        self._event(tid, label, "running", kind="file-read")
+        try:
+            if found is None or found["chat_id"] != self.chat_id:
+                raise ToolError("Dieses Artefakt gibt es in diesem Chat nicht. Die Kennungen stehen in der Anweisung oben.")
+            if found["kind"] not in ("html", "svg"):
+                raise ToolError("Ansehen geht nur bei HTML-Seiten und SVG-Grafiken. Mermaid zeichnet erst der Browser der Person; Text und Code liest du mit artifact_read.")
+            if self._views >= MAX_VIEWS_PER_RUN:
+                raise ToolError(f"Pro Antwort sind höchstens {MAX_VIEWS_PER_RUN} Ansichten möglich. Sage der Person, was du geprüft hast und was noch offen ist.")
+            if self.store.outfile_usage(self.profile_id) >= MAX_PROFILE_BYTES:
+                raise ToolError("Der Speicher für erzeugte Dateien ist voll. Die Person kann alte Chats löschen oder wartet, bis die Dateien verfallen.")
+            html = found["content"]
+            if found["kind"] == "svg":
+                html = f'<!doctype html><html><body style="margin:0;background:#fff;display:flex;justify-content:center">{html}</body></html>'
+            try:
+                data, info = await self._shoot(
+                    html, device=str(args.get("device") or "desktop"), width=args.get("width"), height=args.get("height"),
+                    full_page=bool(args.get("full_page")), dark=bool(args.get("dark")), wait_ms=int(args.get("wait_ms") or 0),
+                )
+            except browser.BrowserError as exc:
+                raise ToolError(str(exc)) from None
+            except (TypeError, ValueError):
+                raise ToolError("width, height und wait_ms müssen Zahlen sein.") from None
+            base = f"{slug(found['title'], 'artefakt')}-ansicht"
+            taken = {m["name"] for m in self.store.outfile_list(self.profile_id, self.chat_id)}
+            number = 1
+            while (name := f"{base}.png" if number == 1 else f"{base}-{number}.png") in taken:
+                number += 1
+            meta = self.store.outfile_add(self.profile_id, self.chat_id, name, "image/png", data, self.keep_days)
+            if meta is None:
+                raise ToolError("Der Chat wurde nicht gefunden.")
+            self._views += 1
+            shown = None
+            try:
+                images, _ = await preview.preview(name, data)
+                shown = images[:1]
+            except Exception:  # Ansicht für die KI darf nie scheitern: gespeichert ist das Bild trotzdem
+                shown = None
+        except ToolError as exc:
+            self._event(tid, label, "error", str(exc)[:200], kind="file-read")
+            raise
+        file = {"id": meta["id"], "name": name, "size": meta["size"], "image": True, "w": info["width"], "h": info["height"], "version": number, "engine": "screen"}
+        self._event(tid, label, "ok", kind="file-read", file=file)
+        notes = []
+        if info.get("problems"):
+            notes.append("Meldungen der Seite: " + " | ".join(info["problems"]))
+        if info.get("cut"):
+            notes.append(f"Die Seite ist {info['page_height']} Pixel hoch; das Bild zeigt nur die ersten {info['height']}.")
+        head = (
+            f"Ansicht von {art_id} (Version {found['version']}, {info['width']}×{info['height']}, {'dunkel' if args.get('dark') else 'hell'}). "
+            "Der Nutzer sieht das Bild als Karte unter deiner Antwort."
+        )
+        tail = " " + " ".join(notes) if notes else ""
+        if not shown:
+            return ToolResult(head + " Du siehst das Bild diesmal nicht." + tail)
+        return ToolResult(
+            head + " Du siehst es unten. Prüfe Layout, Lesbarkeit und ob alles Verlangte da ist; behebe klare Fehler mit artifact_update und sieh nur dann noch einmal hin. "
+            "Beschreibe in der Antwort in ein bis zwei Sätzen, was zu sehen ist." + tail,
+            shown,
+        )
+
     def specs(self) -> list[ToolSpec]:
-        return [
+        view = [ToolSpec(
+            "artifact_view",
+            "Eine HTML-Seite oder SVG-Grafik dieses Chats in einem echten Browser ansehen: Du bekommst ein Bildschirmfoto (und die Fehlermeldungen der Seite), der Nutzer sieht es als Karte im Chat. "
+            "Zum Prüfen von Layout, Farben, Lesbarkeit, Abständen und Skriptfehlern. Das Netzwerk ist gesperrt; Bilder und Schriften müssen in der Seite stecken.",
+            {"type": "object", "properties": {
+                "id": {"type": "string", "description": "Kennung des Artefakts"},
+                "device": {"type": "string", "enum": list(browser.SIZES), "description": "desktop (1280×800, Standard), tablet (1024×768) oder phone (390×844)"},
+                "full_page": {"type": "boolean", "description": "Die ganze Seite statt nur des ersten Bildschirms (bis 6000 Pixel Höhe)"},
+                "dark": {"type": "boolean", "description": "Dunkles Farbschema der Person nachstellen (prefers-color-scheme: dark)"},
+                "width": {"type": "integer", "description": "Optional: eigene Breite in Pixeln (200 bis 2400)"},
+                "height": {"type": "integer", "description": "Optional: eigene Höhe in Pixeln (200 bis 6000)"},
+                "wait_ms": {"type": "integer", "description": "Optional: zusätzlich warten (höchstens 5000), z. B. für Animationen"},
+            }, "required": ["id"]},
+            self.view,
+        )] if self.can_view else []
+        return view + [
             ToolSpec(
                 "artifact_create",
                 "Ein Artefakt anlegen: ein eigenständiges Ergebnis (HTML-Seite, SVG, Mermaid-Diagramm, Markdown-Dokument oder Code-Datei), das der Nutzer behalten und weiterbearbeiten will. "
