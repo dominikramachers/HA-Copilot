@@ -741,7 +741,7 @@ def test_switching_the_model_in_a_running_chat_keeps_the_history_and_tells_the_n
 def test_auto_sends_light_text_requests_to_chatgpt_and_technical_ones_to_claude(store):
     async def scenario():
         app, backend = gpt_app(store, backend=Recorder(tokens=100))
-        assert set(jget(await asgi(app, "GET", "/api/me"))["auto_models"]) >= {"Haiku 5.5", "Sonnet 5.5", "Opus 5.5"}
+        assert set(jget(await asgi(app, "GET", "/api/me"))["auto_models"]) == {"Haiku 5.5", "Sonnet 5.5", "GPT-5.6 Terra", "GPT-5.6 Luna"}  # kein Opus, kein größtes GPT
         chat = await new_chat(app)
         # Textanfrage: mittleres ChatGPT-Modell, Hinweis über der Antwort
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Schreib mir einen kurzen Geburtstagsgruß für Oma"})
@@ -769,5 +769,78 @@ def test_auto_stays_on_claude_when_the_chatgpt_limit_is_reached(store):
         second = await new_chat(app)
         await asgi(app, "POST", f"/api/chats/{second}/send", {"content": "Schreib mir einen kurzen Gruß"})
         assert backend.calls[-1]["model"] == "claude-haiku-5-5"
+
+    run(scenario())
+
+
+def _model_notes(messages):
+    return [a["label"] for m in messages for a in (m.get("tools") or []) if a.get("kind") == "model"]
+
+
+def _reached(store, kind):
+    """Das Programm meldet: dieses Limit des Claude-Abos ist erreicht."""
+    import time
+
+    from app import limits as limitlib
+
+    limitlib.shared(store).update({"status": "rejected", "type": kind, "resets_at": int(time.time()) + 3600, "utilization": 1.0})
+
+
+def test_auto_tells_when_the_chatgpt_limit_sends_it_back_to_claude(store):
+    async def scenario():
+        app, backend = gpt_app(store, backend=Recorder(tokens=2000), openai_limit_month=1)
+        first = await new_chat(app)
+        await asgi(app, "POST", f"/api/chats/{first}/send", {"content": "Schreib mir einen kurzen Gruß"})
+        second = await new_chat(app)
+        await asgi(app, "POST", f"/api/chats/{second}/send", {"content": "Schreib mir einen kurzen Gruß"})
+        notes = _model_notes(jget(await asgi(app, "GET", f"/api/chats/{second}/messages")))
+        assert len(notes) == 1 and "Monatslimit für ChatGPT" in notes[0] and "Haiku 5.5" in notes[0] and "GPT-5.6 Terra" in notes[0]
+
+    run(scenario())
+
+
+def test_auto_uses_the_cheaper_model_with_a_notice_when_the_sonnet_limit_is_reached(store):
+    async def scenario():
+        app, backend = gpt_app(store, backend=Recorder(tokens=100), openai_enabled=False)
+        _reached(store, "seven_day_sonnet")
+        chat = await new_chat(app)
+        question = "Erkläre mir bitte, wie ich ein Python-Skript für den Home-Assistant-Server aufbaue"
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": question})
+        assert backend.calls[-1]["model"] == "claude-haiku-5-5"  # nie Opus, sondern das günstigere Modell
+        notes = _model_notes(jget(await asgi(app, "GET", f"/api/chats/{chat}/messages")))
+        assert len(notes) == 1 and "Wochenlimit für Sonnet" in notes[0] and "Haiku 5.5 statt Sonnet 5.5" in notes[0]
+        # nächste Nachricht im selben Chat: weiter das günstigere Modell, aber der Hinweis kommt nicht noch einmal
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Und wie teste ich das?"})
+        assert backend.calls[-1]["model"] == "claude-haiku-5-5"
+        assert len(_model_notes(jget(await asgi(app, "GET", f"/api/chats/{chat}/messages")))) == 1
+        # ausdrücklich gewähltes Modell: Auto greift nicht ein
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi", "model": "claude-sonnet-5-5"})
+        assert backend.calls[-1]["model"] is None
+
+    run(scenario())
+
+
+def test_auto_never_takes_opus_even_for_hard_requests(store):
+    async def scenario():
+        app, backend = gpt_app(store, backend=Recorder(tokens=100), openai_enabled=False)
+        chat = await new_chat(app)
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Analysiere bitte die Firewall-Regeln auf dem Server und schlage eine bessere Struktur der Zonen vor", "model": "auto", "effort": "high"})
+        assert backend.calls[-1]["model"] is None  # das Standardmodell (Sonnet), nicht Opus
+        assert _model_notes(jget(await asgi(app, "GET", f"/api/chats/{chat}/messages"))) == []
+
+    run(scenario())
+
+
+def test_auto_moves_to_chatgpt_when_the_claude_limit_is_reached(store):
+    async def scenario():
+        app, backend = gpt_app(store, backend=Recorder(tokens=100))
+        chat = await new_chat(app)
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Schreibe ein Python-Skript für den Server, das Logs auswertet"})
+        assert backend.calls[-1]["model"] is None  # Technik bleibt zunächst bei Claude
+        _reached(store, "five_hour")
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Und jetzt noch eine Funktion für die Auswertung der Fehlermeldungen im Server-Log"})
+        assert backend.calls[-1]["model"] == "gpt-5.6-luna"
+        notes = _model_notes(jget(await asgi(app, "GET", f"/api/chats/{chat}/messages")))
+        assert len(notes) == 1 and "Nutzungslimit von Claude" in notes[0] and "GPT-5.6 Luna von OpenAI" in notes[0] and "Verlauf" in notes[0]
 
     run(scenario())
