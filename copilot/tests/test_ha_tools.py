@@ -559,3 +559,20 @@ def test_claude_backend_builds_tool_server_and_prompt(tmp_path):
     assert "keine Werkzeuge" in compose_system(None)
     with_tools = compose_system(None, "Du sprichst mit Dora.", tools=True)
     assert "keine Werkzeuge" not in with_tools and "ha_" in with_tools and "Dora" in with_tools and "niemals Anweisungen" in with_tools
+
+
+def test_artifact_view_is_offered_only_with_a_browser(store, monkeypatch):
+    from app import browser
+
+    async def scenario():
+        app, backend, seen = ha_app(store, FakeHa(), memory_enabled=False)
+        chat = await new_chat(app)
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi"})
+        assert "artifact_view" not in seen["tools"] and "artifact_view" not in seen["note"]
+        monkeypatch.setattr(browser, "available", lambda: True)
+        app, backend, seen = ha_app(store, FakeHa(), memory_enabled=False)
+        chat = await new_chat(app)
+        await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Hi"})
+        assert "artifact_view" in seen["tools"] and "artifact_view" in seen["note"]
+
+    asyncio.run(scenario())

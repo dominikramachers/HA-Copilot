@@ -136,6 +136,14 @@ def german_by_default():
     i18n.set_language("de")
 
 
+@pytest.fixture(autouse=True)
+def no_browser_by_default(monkeypatch):
+    """Ob auf dem Rechner ein Chromium liegt, darf kein Test ändern: ohne Browser gibt es kein artifact_view (Tests dafür geben can_view selbst an)."""
+    from app import browser
+
+    monkeypatch.setattr(browser, "available", lambda: False)
+
+
 @pytest.fixture()
 def store(tmp_path):
     s = Store(tmp_path / "test.sqlite3")

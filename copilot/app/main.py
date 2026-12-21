@@ -1147,7 +1147,7 @@ def register_chat_routes(
             "models": settings.model_choices(),
             "default_model": settings.model,
             # Auto wählt zwischen diesen (Claude, dazu OpenAI, wenn eingeschaltet)
-            "auto_models": list(dict.fromkeys(model_label(m) for t in (auto_tiers, auto_openai) if t for m in (t.light, t.normal, t.strong))),
+            "auto_models": list(dict.fromkeys(model_label(m) for t in (auto_tiers, auto_openai) if t for m in (t.light, t.normal))),
             "user_model": user_default_model(profile.id),
             "design": store.profile_design(profile.id) or DEFAULT_DESIGN,
             "ha_look": store.profile_ha_look(profile.id),
@@ -3193,16 +3193,21 @@ def register_chat_routes(
         previous_model = concrete_model(saved_model or user_default_model(profile.id))
         auto_level = None
         auto_switched = ""  # Auto wechselt den Anbieter (oder fängt bei OpenAI an): Hinweis über der Antwort
+        auto_limit_note = False  # Auto weicht wegen eines erreichten Limits aus (und die Person weiß es noch nicht): Hinweis
+        picked = None
         if selection in ("", AUTO_MODEL) and not spoken:
             before = auto_levels.get(key) if history else None
-            openai_ok = auto_openai is not None and not (
-                settings.openai_limit_month and store.token_usage_total(datetime.now().strftime("%Y-%m"), "openai") >= settings.openai_limit_month * 1000
-            )  # Monatslimit für ChatGPT erreicht: Auto bleibt bei Claude, statt nachzufragen
             picked = autoroute.route(
-                text, auto_tiers, auto_openai if openai_ok else None, attachments=[f.meta() for f in files], effort=effort,
+                text, auto_tiers, auto_openai, attachments=[f.meta() for f in files], effort=effort,
                 research=bool(body.research), in_chat=bool(history), previous=before,
             )
+            # Limit erreicht (Wochenlimit für das Modell, Abo oder Monatslimit bei ChatGPT): Auto weicht auf das nächste, günstigere
+            # Modell aus, statt mit einer Fehlermeldung zu enden, und weist darauf hin.
+            openai_spent = bool(settings.openai_limit_month) and store.token_usage_total(datetime.now().strftime("%Y-%m"), "openai") >= settings.openai_limit_month * 1000
+            picked = autoroute.apply_limits(picked, auto_tiers, auto_openai, autoroute.Blocked.from_limits(limits.current(), openai=openai_spent))
             auto_level, chosen_model = picked.level, picked.model
+            noted_before = auto_levels.limit_noted(key, picked)  # räumt die Merkung auch ab, sobald kein Limit mehr greift
+            auto_limit_note = bool(picked.limit) and not noted_before
             earlier = before[1] if before else (provider_of(previous_model) if history else "")
             if (picked.provider == "openai" and earlier != "openai") or (picked.provider == "claude" and earlier == "openai"):
                 auto_switched = earlier or "new"
@@ -3221,7 +3226,7 @@ def register_chat_routes(
                 else:
                     switched_from = settings.model if auto_switched == "claude" else next(iter(settings.openai_models), "")
             auto_levels.set(key, auto_level, provider_of(chosen_model))
-            log.info("Auto: %s → %s", autoroute.LEVEL_NAMES[auto_level], chosen_model)
+            log.info("Auto: %s → %s%s", autoroute.LEVEL_NAMES[auto_level], chosen_model, f" (statt {picked.wanted}, Limit: {picked.limit})" if picked.limit else "")
         web_on = settings.web_level(profile) == "on" and body.web is not False
         research = body.research
         if research:
@@ -3293,13 +3298,30 @@ def register_chat_routes(
         asked = text or ONLY_FILES_PROMPT  # was Claude zu sehen bekommt; gespeichert und angezeigt wird der leere Text
         run = Run(key, asked, first_exchange)
         runs[key] = run
-        if auto_switched:
+        if auto_switched or auto_limit_note:
             name = model_label(chosen_model)
-            if provider_of(chosen_model) == "openai":
+            limit_text = ""
+            if picked is not None and picked.limit and (auto_limit_note or auto_switched):
+                wanted_name = model_label(picked.wanted)
+                limit_text = {
+                    "family": tr("Das Wochenlimit für {family} ist erreicht. Auto nutzt für diese Anfrage {model} statt {wanted}.",
+                                 family=autoroute.family_of(picked.wanted).capitalize(), model=name, wanted=wanted_name),
+                    "claude": tr("Das Nutzungslimit von Claude ist erreicht. Auto nutzt für diese Anfrage {model} von OpenAI statt {wanted}.", model=name, wanted=wanted_name),
+                    "openai": tr("Das Monatslimit für ChatGPT ist erreicht. Auto nutzt für diese Anfrage {model} von Claude statt {wanted}.", model=name, wanted=wanted_name),
+                }[picked.limit]
+            if auto_switched and limit_text:  # Anbieter wechselt wegen des Limits: der Hinweis sagt auch, wohin der Verlauf geht
+                where = "OpenAI" if provider_of(chosen_model) == "openai" else "Claude"
+                note = f"{limit_text} " + (tr("Der bisherige Verlauf dieses Chats geht dafür an {provider}.", provider=where) if history
+                                           else tr("Deine Nachricht geht an {provider}.", provider=where))
+            elif limit_text:
+                note = limit_text
+            elif provider_of(chosen_model) == "openai":
                 note = (tr("Auto nutzt für diese Anfrage {model} von OpenAI. Der bisherige Verlauf dieses Chats geht dafür an OpenAI.", model=name) if history
                         else tr("Auto nutzt für diese Anfrage {model} von OpenAI. Deine Nachricht geht an OpenAI.", model=name))
             else:
                 note = tr("Auto ist für diese Anfrage zu {model} von Claude gewechselt. Der bisherige Verlauf dieses Chats geht dafür an Claude.", model=name)
+            if picked is not None and picked.limit:
+                auto_levels.note_limit(key, picked)
             run.push({"type": "tool", "id": run.next_tool_id(), "label": note, "status": "ok", "kind": "model", "note": ""})
 
         def withdraw_question() -> None:
@@ -3429,8 +3451,12 @@ def register_chat_routes(
         specs += context.specs()
         artifact_note = ""
         if not spoken:
-            specs += artifactlib.ArtifactToolbox(store, profile.id, chat_id, record=run.push, next_id=run.next_tool_id).specs()
-            artifact_note = artifactlib.rules_note(store.artifact_list(profile.id, chat_id))
+            artifact_box = artifactlib.ArtifactToolbox(
+                store, profile.id, chat_id, record=run.push, next_id=run.next_tool_id,
+                keep_days=settings.image_keep_days, can_view=settings.files_enabled and artifactlib.browser.available(),
+            )
+            specs += artifact_box.specs()
+            artifact_note = artifactlib.rules_note(store.artifact_list(profile.id, chat_id), artifact_box.can_view)
         if settings.files_enabled and not spoken:
             specs += OutboxToolbox(
                 store, profile.id, chat_id, record=run.push, next_id=run.next_tool_id,

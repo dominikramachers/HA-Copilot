@@ -179,7 +179,7 @@ def test_model_choice_is_validated_remembered_per_chat_and_default_clears(store)
         # ein später aus der Liste entferntes Modell fällt auf Auto zurück
         store.set_chat_model("adm01", chat, "claude-veraltet")
         await asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Analysiere bitte ausführlich die Heizkurve und vergleiche sie mit dem Vorjahr"})
-        assert seen["calls"][-1]["model"] == "claude-opus-5-5"
+        assert seen["calls"][-1]["model"] is None  # anspruchsvoll, aber Auto nimmt nie Opus: das Modell der App (Sonnet)
 
     run(scenario())
 

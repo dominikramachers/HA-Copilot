@@ -11,7 +11,7 @@ import pytest
 from app.config import ConfigError, parse_settings
 from app.connector_oauth import OAuthError, OAuthHelper, ServerAuth, new_pkce
 from app.connectors import (
-    ConnectorError, ConnectorService, ConnectorToolbox, MAX_TOOLS, clean_schema, input_summary, normalize_tools, result_parts, tool_level, tool_name,
+    ConnectorError, ConnectorService, ConnectorToolbox, MAX_TOOLS, call_schema, clean_schema, input_summary, normalize_tools, result_parts, tool_level, tool_name,
 )
 from app.ha_tools import ToolError, ToolResult
 from app.main import build_ingress_app
@@ -258,6 +258,19 @@ def test_schema_is_reduced_when_not_an_object_or_too_large():
     huge = {"type": "object", "properties": {f"p{i}": {"type": "string", "description": "x" * 50} for i in range(300)}}
     assert clean_schema(huge) == {"type": "object", "additionalProperties": True}
     assert "$schema" not in clean_schema({"type": "object", "$schema": "http://json-schema.org/draft-07/schema#"})
+
+
+@pytest.mark.parametrize("schema", [None, {"type": "object"}, {"type": "object", "additionalProperties": True}, {"type": "object", "properties": None}])
+def test_tools_without_parameter_list_stay_callable(schema):
+    """Ohne ``properties`` hielte das Claude Agent SDK die Schlüssel für Parameternamen und jeder Aufruf scheiterte."""
+    offered = call_schema(schema)
+    assert offered["type"] == "object" and offered["properties"] == {} and "required" not in offered
+    assert offered.get("additionalProperties") == (schema or {}).get("additionalProperties")
+
+
+def test_existing_parameter_list_is_passed_on_unchanged():
+    schema = {"type": "object", "properties": {"host": {"type": "string"}}, "required": ["host"]}
+    assert call_schema(schema) == schema
 
 
 def test_result_parts_text_images_errors():

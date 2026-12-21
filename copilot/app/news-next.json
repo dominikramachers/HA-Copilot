@@ -1,1 +1,18 @@
-[]
+[
+  {
+    "de": {"title": "Ich sehe mir meine Seiten an", "text": "Baue ich dir eine Seite oder Grafik, schaue ich sie mir jetzt selbst an, behebe Fehler im Layout und zeige dir das Bild im Chat."},
+    "en": {"title": "I look at my own pages", "text": "When I build you a page or graphic, I now look at it myself, fix layout mistakes and show you the picture in the chat."}
+  },
+  {
+    "de": {"title": "Auto weicht bei Limit aus", "text": "Ist ein Limit aufgebraucht, nehme ich im Modus Auto jetzt selbst ein günstigeres Modell und sage dir Bescheid. Ein teures Modell wie Opus wähle ich dort nie."},
+    "en": {"title": "Auto switches when a limit is hit", "text": "When a limit is used up, I now pick a cheaper model on my own in Auto mode and let you know. I never pick an expensive model like Opus there."}
+  },
+  {
+    "de": {"title": "Ruhiger Chat beim Schreiben", "text": "Bleibst du beim Schreiben meiner Antwort ganz unten, laufe ich jetzt mit. Der Chat springt nicht mehr zurück nach oben."},
+    "en": {"title": "Calmer chat while I write", "text": "If you stay at the very bottom while I write my answer, I now scroll along. The chat no longer jumps back to the top."}
+  },
+  {
+    "de": {"title": "Mehr Funktionen deiner Dienste", "text": "Einzelne Funktionen verbundener Dienste schlugen bei mir immer fehl. Jetzt kann ich auch sie nutzen."},
+    "en": {"title": "More from your services", "text": "A few functions of your connected services always failed for me. Now I can use those as well."}
+  }
+]

@@ -1,11 +1,18 @@
 """Modus „Auto“: wählt je Nachricht Anbieter und Modell nach Art und Anspruch der Anfrage.
 
-Drei Stufen: leicht, normal und anspruchsvoll. Bei Claude sind das Haiku, das in der App eingestellte Modell (meist Sonnet)
-und Opus; bei OpenAI (nur wenn eingeschaltet) das erste, mittlere und letzte Modell aus ``chat.openai_models``
-(Reihenfolge klein → groß). Programmieren, Technik und das Smarthome bleiben bei Claude; Texte schreiben, Fragen und
-Alltägliches gehen an OpenAI, wenn es eingeschaltet ist und das Monatslimit nicht erreicht ist. Die Wahl beruht nur auf
-Merkmalen der Nachricht (Länge, Code, Anhänge, Schlüsselwörter, Aufwand, Deep Research) und kostet keinen zusätzlichen
-Aufruf der KI.
+Drei Stufen: leicht, normal und anspruchsvoll. Bei Claude ist „leicht“ Haiku, „normal“ und „anspruchsvoll“ das in der App
+eingestellte Modell (meist Sonnet); bei OpenAI (nur wenn eingeschaltet) ist „leicht“ das erste und „normal“ und
+„anspruchsvoll“ das mittlere Modell aus ``chat.openai_models`` (Reihenfolge klein → groß). **Auto nimmt nie ein teures Modell**
+(Opus und größer, bei OpenAI das letzte der Liste): Die Einstufung beruht nur auf Merkmalen der Nachricht, schätzt den Aufwand
+also grob, und ein teures Modell würde das Kontingent bei einer Fehleinschätzung schnell aufbrauchen. Wer Opus will, wählt es
+im Chat oder als Standardmodell.
+
+Programmieren, Technik und das Smarthome bleiben bei Claude; Texte schreiben, Fragen und Alltägliches gehen an OpenAI, wenn
+es eingeschaltet ist. Die Wahl kostet keinen zusätzlichen Aufruf der KI.
+
+Ist ein Limit aufgebraucht, weicht Auto auf das nächste verfügbare, günstigere Modell aus (``apply_limits``): Sonnet →
+Haiku, wenn das Wochenlimit für Sonnet erreicht ist; OpenAI, wenn das Sitzungs- oder Wochenlimit des Claude-Abos erreicht ist;
+Claude, wenn das Monatslimit bei OpenAI erreicht ist. Der Aufrufer zeigt dazu einen Hinweis.
 
 Ein persönliches Standardmodell und eine Wahl im Chat gehen Auto vor (das entscheidet ``main``).
 """
@@ -13,7 +20,7 @@ Ein persönliches Standardmodell und eine Wahl im Chat gehen Auto vor (das entsc
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 LIGHT, NORMAL, STRONG = 0, 1, 2
 LEVEL_NAMES = ("leicht", "normal", "anspruchsvoll")
@@ -71,25 +78,42 @@ _LIGHT_WORDS = re.compile(
 )
 
 
+# Modellfamilien, die Auto nie wählt (teuer, und die Einstufung nach Merkmalen der Nachricht ist nur eine grobe Schätzung)
+EXPENSIVE_FAMILIES = ("opus", "fable", "mythos")
+# Wochenlimits des Claude-Abos je Modellfamilie; jedes andere erreichte Limit (Sitzung, Woche, Zusatznutzung) sperrt alle Modelle
+FAMILY_WINDOWS = {"seven_day_sonnet": "sonnet", "seven_day_opus": "opus"}
+
+
+def family_of(model: str) -> str:
+    """Modellfamilie einer Claude-Kennung: ``claude-sonnet-5-5`` → ``sonnet`` (``""`` bei allem anderen)."""
+    match = re.match(r"^(?:claude-)?(sonnet|haiku|opus|fable|mythos)(?:-|$)", model or "")
+    return match.group(1) if match else ""
+
+
+def is_expensive(model: str) -> bool:
+    return family_of(model) in EXPENSIVE_FAMILIES
+
+
 @dataclass(frozen=True)
 class Tiers:
-    """Die drei Modelle, zwischen denen Auto wählt (fehlt eins, gilt das normale)."""
+    """Die Modelle, zwischen denen Auto wählt: ein leichtes und ein normales (für „normal“ und „anspruchsvoll“)."""
 
     light: str
     normal: str
-    strong: str
 
     @classmethod
     def from_choices(cls, normal: str, choices: list[str]) -> Tiers:
         claude = [m for m in choices if m.startswith("claude-")]
 
-        def find(family: str) -> str:
-            return next((m for m in claude if f"-{family}-" in m or m.endswith(f"-{family}")), normal)
+        def find(family: str) -> str | None:
+            return next((m for m in claude if family_of(m) == family), None)
 
-        return cls(light=find("haiku"), normal=normal, strong=find("opus"))
+        if is_expensive(normal):  # als Standard der App eingestellt, aber Auto nimmt nie ein teures Modell
+            normal = find("sonnet") or find("haiku") or normal
+        return cls(light=find("haiku") or normal, normal=normal)
 
     def model(self, level: int) -> str:
-        return (self.light, self.normal, self.strong)[max(LIGHT, min(STRONG, level))]
+        return self.light if level <= LIGHT else self.normal
 
 
 def _is_document(meta: dict) -> bool:
@@ -150,11 +174,13 @@ def level_for(
 
 
 def openai_tiers(models: list[str]) -> Tiers | None:
-    """Stufen bei OpenAI aus der eingestellten Liste (klein → groß); ``None`` ohne OpenAI-Modelle."""
+    """Stufen bei OpenAI aus der eingestellten Liste (klein → groß); ``None`` ohne OpenAI-Modelle.
+
+    Das letzte (größte, teuerste) Modell der Liste nimmt Auto nie; mit nur ein oder zwei Modellen gilt das erste für alles."""
     gpt = [m for m in models if m and not m.startswith("claude-")]
     if not gpt:
         return None
-    return Tiers(light=gpt[0], normal=gpt[(len(gpt) - 1) // 2] if len(gpt) > 2 else gpt[0], strong=gpt[-1])
+    return Tiers(light=gpt[0], normal=gpt[(len(gpt) - 1) // 2] if len(gpt) > 2 else gpt[0])
 
 
 def is_technical(text: str, attachments: list[dict] | None = None) -> bool:
@@ -171,6 +197,47 @@ class Choice:
     model: str
     level: int
     provider: str  # claude oder openai
+    wanted: str = ""  # nur nach ``apply_limits``: das Modell, das Auto ohne das Limit gewählt hätte
+    limit: str = ""  # nur nach ``apply_limits``: ``family`` (Wochenlimit der Modellfamilie), ``claude`` (Abo-Limit), ``openai`` (Monatslimit)
+
+
+@dataclass(frozen=True)
+class Blocked:
+    """Was gerade nicht geht: erreichte Limits des Claude-Abos und das Monatslimit bei OpenAI."""
+
+    claude: bool = False  # Sitzungs- oder Wochenlimit des Abos: kein Claude-Modell
+    families: frozenset[str] = frozenset()  # Modellfamilien mit eigenem erreichten Wochenlimit (sonnet, opus)
+    openai: bool = False  # Monatslimit bei OpenAI erreicht
+
+    @classmethod
+    def from_limits(cls, limits: list[dict], *, openai: bool = False) -> Blocked:
+        """Aus ``LimitState.current()``: nur Limits mit Status ``rejected`` (erreicht) zählen, Warnungen nicht."""
+        families = {FAMILY_WINDOWS[i["type"]] for i in limits if i.get("status") == "rejected" and i.get("type") in FAMILY_WINDOWS}
+        claude = any(i.get("status") == "rejected" and i.get("type") not in FAMILY_WINDOWS for i in limits)
+        return cls(claude=claude, families=frozenset(families), openai=openai)
+
+
+def apply_limits(choice: Choice, claude: Tiers, openai: Tiers | None, blocked: Blocked) -> Choice:
+    """Weicht auf das nächste verfügbare, günstigere Modell aus, wenn für die Wahl von ``route`` ein Limit erreicht ist.
+
+    Nie nach oben: Sonnet → Haiku, nie zu Opus. Ist nichts mehr verfügbar (alles gesperrt), bleibt die Wahl unverändert und
+    der Fehler des Anbieters erscheint wie sonst auch. ``limit`` nennt den ersten Grund des Wechsels."""
+    model, provider, reason = choice.model, choice.provider, ""
+    if provider == "openai" and blocked.openai:
+        model, provider, reason = claude.model(choice.level), "claude", "openai"
+    if provider == "claude":
+        if blocked.claude:
+            if openai is not None and not blocked.openai:
+                model, provider, reason = openai.model(choice.level), "openai", reason or "claude"
+        elif family_of(model) in blocked.families:
+            cheaper = claude.light
+            if cheaper != model and family_of(cheaper) not in blocked.families:
+                model, reason = cheaper, reason or "family"
+            elif openai is not None and not blocked.openai:
+                model, provider, reason = openai.model(choice.level), "openai", reason or "claude"
+    if model == choice.model:
+        return choice
+    return replace(choice, model=model, provider=provider, wanted=choice.model, limit=reason)
 
 
 def route(
@@ -203,10 +270,12 @@ def route(
 
 
 class AutoMemory:
-    """Merkt sich je Chat Stufe und Anbieter der letzten Auto-Antwort (nur im Arbeitsspeicher, begrenzt)."""
+    """Merkt sich je Chat Stufe und Anbieter der letzten Auto-Antwort und welchen Limit-Hinweis die Person schon sah
+    (nur im Arbeitsspeicher, begrenzt)."""
 
     def __init__(self, limit: int = 2000) -> None:
         self._levels: dict[tuple[str, str], tuple[int, str]] = {}
+        self._noted: dict[tuple[str, str], tuple[str, str]] = {}
         self._limit = limit
 
     def get(self, key: tuple[str, str]) -> tuple[int, str] | None:
@@ -221,3 +290,17 @@ class AutoMemory:
 
     def forget(self, key: tuple[str, str]) -> None:
         self._levels.pop(key, None)
+        self._noted.pop(key, None)
+
+    def limit_noted(self, key: tuple[str, str], choice: Choice) -> bool:
+        """Gab es für genau diesen Ausweichfall in diesem Chat schon einen Hinweis? (Ohne Limit: immer ``True``, nichts zu zeigen.)"""
+        if not choice.limit:
+            self._noted.pop(key, None)  # Limit vorbei: beim nächsten Mal wieder hinweisen
+            return True
+        return self._noted.get(key) == (choice.model, choice.limit)
+
+    def note_limit(self, key: tuple[str, str], choice: Choice) -> None:
+        self._noted.pop(key, None)
+        self._noted[key] = (choice.model, choice.limit)
+        while len(self._noted) > self._limit:
+            self._noted.pop(next(iter(self._noted)))

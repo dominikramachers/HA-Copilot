@@ -5284,7 +5284,7 @@ function imageUrl(file) {
 
 const IMAGE_ENGINES = { openai: "OpenAI", google: "Google" };
 function imageInfo(file) {
-  const bits = [file.engine === "svg" ? tr("gezeichnet (SVG)") : IMAGE_ENGINES[file.engine] || ""];
+  const bits = [file.engine === "svg" ? tr("gezeichnet (SVG)") : file.engine === "screen" ? tr("Bildschirmfoto") : IMAGE_ENGINES[file.engine] || ""];
   if (file.version > 1) bits.push(tr("Version {0}", file.version));
   if (file.w && file.h) bits.push(`${file.w}×${file.h}`);
   return bits.filter(Boolean).join(" · ");
@@ -6667,11 +6667,16 @@ function scrollDown(force) {
 
 // Mitlaufen während eine Antwort entsteht (wie in Claude): Der Chat folgt dem Text nur, solange die Antwort noch ins Bild passt.
 // Wird sie länger, bleibt ihr Anfang oben stehen, damit man von vorn lesen kann. Wer selbst scrollt, wird nicht zurückgeholt.
-const follow = { on: true, anchored: false };
+// Scrollt man dabei bis ganz ans Ende der Antwort, läuft der Chat ab da mit (``pinned``) und bleibt unten, bis man nach oben scrollt.
+// ``set`` = die Position, die wir zuletzt selbst gesetzt haben: Scroll-Ereignisse dazu stammen nicht von der Person.
+const follow = { on: true, anchored: false, long: false, pinned: false, set: -1 };
 
 function followReset() {
   follow.on = true;
   follow.anchored = false;
+  follow.long = false;
+  follow.pinned = false;
+  follow.set = -1;
 }
 
 function followAnswer(el) {
@@ -6679,8 +6684,11 @@ function followAnswer(el) {
   const box = $("messages");
   const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 12;
   const bottom = box.scrollHeight - box.clientHeight;
-  follow.anchored = top < bottom;
-  box.scrollTop = Math.min(bottom, Math.max(top, 0));
+  const long = top < bottom; // länger als das Bild: sonst passt die Antwort hin und der Chat läuft unten mit
+  if (long) follow.long = true;
+  follow.anchored = long && !follow.pinned;
+  box.scrollTop = follow.pinned ? bottom : Math.min(bottom, Math.max(top, 0));
+  follow.set = box.scrollTop;
 }
 
 // Seitenmenü per Wischen (wie in der Claude-App): am Handy im Web von links nach rechts öffnen, nach links schließen.
@@ -6773,16 +6781,25 @@ function initFollow() {
     }, { passive: true });
   }
   const box = $("messages");
-  const leave = () => { follow.on = false; };
-  box.addEventListener("wheel", (event) => { if (event.deltaY < 0) leave(); }, { passive: true });
+  const leave = () => { follow.on = false; follow.pinned = false; follow.set = -1; }; // ab jetzt zählt jede Position als die der Person
+  // Nach unten scrollen ist nur dann „weggehen“, solange die Antwort oben festgehalten wird (sonst holt der nächste Textschnipsel
+  // die Person wieder nach oben zurück). Ganz unten angekommen, läuft der Chat wieder mit (siehe unten).
+  box.addEventListener("wheel", (event) => { if (event.deltaY < 0 || follow.anchored) leave(); }, { passive: true });
   box.addEventListener("touchmove", leave, { passive: true });
   box.addEventListener("pointerdown", (event) => { if (event.target === box) leave(); }); // Rollbalken ziehen
   document.addEventListener("keydown", (event) => {
-    if (["PageUp", "ArrowUp", "Home"].includes(event.key) && !event.target.closest?.("input, textarea")) leave();
+    const up = ["PageUp", "ArrowUp", "Home"].includes(event.key);
+    const down = follow.anchored && ["PageDown", "ArrowDown", "End", " "].includes(event.key);
+    if ((up || down) && !event.target.closest?.("input, textarea, button, select, [contenteditable]")) leave();
   });
-  // Wieder ganz unten (und die Antwort passt noch ins Bild): ab hier läuft der Chat wieder mit.
+  // Ganz unten angekommen (selbst gescrollt, nicht von uns gesetzt): ab hier läuft der Chat mit. Bei einer Antwort, die länger als
+  // das Bild ist, bleibt er dann unten, statt zum Anfang der Antwort zurückzuspringen.
   box.addEventListener("scroll", () => {
-    if (!follow.anchored && box.scrollHeight - box.scrollTop - box.clientHeight < 40) follow.on = true;
+    if (Math.abs(box.scrollTop - follow.set) < 2) return; // das war unsere eigene Position
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 40) {
+      follow.on = true;
+      if (follow.long) follow.pinned = true;
+    }
   }, { passive: true });
   // „Nach unten“ (wie bei Claude): erscheint, sobald man im Chat weit nach oben gescrollt hat.
   const jump = $("to-bottom");
@@ -6791,6 +6808,7 @@ function initFollow() {
   jump.classList.toggle("working", !!state.streaming);
   jump.addEventListener("click", () => {
     follow.on = true;
+    if (follow.long) follow.pinned = true; // „Nach unten“ bei laufender langer Antwort: unten bleiben und mitlaufen
     const far = box.scrollHeight - box.scrollTop - box.clientHeight > 2500; // weite Wege ohne langes Gleiten
     box.scrollTo({ top: box.scrollHeight, behavior: far ? "auto" : "smooth" });
   });

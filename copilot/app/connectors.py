@@ -172,6 +172,18 @@ def clean_schema(schema: Any) -> dict[str, Any]:
     return {k: v for k, v in schema.items() if k != "$schema"}
 
 
+def call_schema(schema: Any) -> dict[str, Any]:
+    """Schema, mit dem ein Konnektor-Werkzeug der KI angeboten wird: immer mit ``properties``.
+
+    Das Claude Agent SDK hält ein Schema ohne diesen Schlüssel für eine Liste von Parameternamen und verlangt dann etwa einen
+    Parameter „type“, sodass jeder Aufruf scheitert. Das trifft Werkzeuge ohne Parameterliste und zu große Schemata.
+    """
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        schema = {"type": "object"}
+    properties = schema.get("properties")
+    return {**schema, "properties": properties if isinstance(properties, dict) else {}}
+
+
 def normalize_tools(raw: list[dict]) -> tuple[list[dict], int]:
     """Werkzeuge des Servers auf das Nötige reduzieren. Rückgabe: (Liste, Anzahl ausgelassener)."""
     tools: list[dict] = []
@@ -826,7 +838,7 @@ class ConnectorToolbox:
             return ToolResult(body, images) if images else body
 
         description = f"[{row['name']}] " + (tool.get("description") or title)
-        return ToolSpec(tool_name(connector_id, name), description[:700], tool.get("schema") or {"type": "object"}, handler, level="read" if read_only else "write", extern=True)
+        return ToolSpec(tool_name(connector_id, name), description[:700], call_schema(tool.get("schema")), handler, level="read" if read_only else "write", extern=True)
 
     def specs(self) -> list[ToolSpec]:
         out: list[ToolSpec] = []
