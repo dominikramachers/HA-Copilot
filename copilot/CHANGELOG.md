@@ -1,5 +1,11 @@
 # Änderungen
 
+## Unveröffentlicht
+
+Das Ansehen von Seiten scheitert seltener an einem trägen Browser-Start.
+
+- **Browser-Start wird einmal wiederholt (`artifact_view`).** Meldet sich Chromium nicht innerhalb von 20 Sekunden oder beendet es sich sofort, startet `browser.py` es ein zweites Mal mit frischem Profil. Das Zeitlimit je Aufnahme steigt dafür von 45 auf 65 Sekunden. Behebt auch den sporadisch roten Test mit echtem Browser.
+
 ## 0.70.8
 
 Claude-Modelle lassen sich in der Konfiguration eintragen, Sonnet und Opus sind auf 5.6.

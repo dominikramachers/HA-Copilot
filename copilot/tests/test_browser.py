@@ -31,6 +31,30 @@ def test_without_a_browser_the_message_is_honest(monkeypatch):
         run(browser.screenshot("<p>x</p>"))
 
 
+@pytest.mark.parametrize("failures", [1, 2])
+def test_slow_start_is_retried_once(monkeypatch, failures):
+    calls = []
+
+    async def debug_url(profile, proc):
+        calls.append(profile)
+        if len(calls) <= failures:
+            raise browser.BrowserError("Der Browser hat sich nicht rechtzeitig gemeldet.")
+        raise RuntimeError("gestartet")  # weiter muss der Test nicht laufen
+
+    class Proc:
+        returncode = 0
+
+    async def spawn(*args, **kwargs):
+        return Proc()
+
+    monkeypatch.setattr(browser, "chrome_path", lambda: "chromium")
+    monkeypatch.setattr(browser, "_debug_url", debug_url)
+    monkeypatch.setattr(browser.asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(RuntimeError if failures == 1 else browser.BrowserError):
+        run(browser.screenshot("<p>x</p>"))
+    assert len(calls) == 2 and calls[0] != calls[1]
+
+
 needs_chrome = pytest.mark.skipif(not browser.available(), reason="kein Chromium/Chrome installiert")
 
 
