@@ -31,7 +31,8 @@ MAX_HTML_BYTES = 1_500_000
 MAX_HEIGHT = 6000
 MIN_SIZE, MAX_WIDTH = 200, 2400
 START_TIMEOUT = 20
-TOTAL_TIMEOUT = 45
+START_ATTEMPTS = 2  # auf langsamer Hardware meldet sich der erste Start manchmal nicht rechtzeitig
+TOTAL_TIMEOUT = 65  # reicht für zwei Startversuche und die Aufnahme
 SETTLE_SECONDS = 0.6  # kurze Pause nach dem Laden: Schriften, Animationen und Skripte setzen sich
 
 SIZES = {  # Bildschirm -> (Breite, Höhe, mobil)
@@ -108,6 +109,14 @@ class _Cdp:
             await self.ws.close()
 
 
+async def _kill(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.wait(), 5)
+
+
 async def _debug_url(profile: Path, proc: asyncio.subprocess.Process) -> str:
     """Adresse der DevTools-Verbindung: Chromium schreibt sie nach dem Start in DevToolsActivePort."""
     port_file = profile / "DevToolsActivePort"
@@ -164,10 +173,21 @@ async def _run(exe: str, html: str, w: int, h: int, mobile: bool, full_page: boo
             "--disable-sync", "--disable-component-update", "--disable-default-apps", "--disable-features=Translate,MediaRouter",
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",  # kein DNS: nichts erreicht das Netz
             "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
-            f"--user-data-dir={profile}", "--remote-debugging-port=0", "--force-color-profile=srgb", "about:blank",
+            "--remote-debugging-port=0", "--force-color-profile=srgb",
         ]
-        proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        url = await _debug_url(profile, proc)
+        for attempt in range(1, START_ATTEMPTS + 1):
+            data_dir = profile / str(attempt)  # je Versuch ein frisches Profil
+            proc = await asyncio.create_subprocess_exec(
+                *args, f"--user-data-dir={data_dir}", "about:blank", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+            )
+            try:
+                url = await _debug_url(data_dir, proc)
+                break
+            except BrowserError as exc:
+                if attempt == START_ATTEMPTS:
+                    raise
+                log.warning("Browser-Start fehlgeschlagen, neuer Versuch: %s", exc)
+                await _kill(proc)
         from websockets.asyncio.client import connect
         ws = await connect(url, max_size=64 * 1024 * 1024, open_timeout=START_TIMEOUT)
         cdp = _Cdp(ws)
@@ -224,11 +244,8 @@ async def _run(exe: str, html: str, w: int, h: int, mobile: bool, full_page: boo
     finally:
         if cdp is not None:
             await cdp.close()
-        if proc is not None and proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(proc.wait(), 5)
+        if proc is not None:
+            await _kill(proc)
         shutil.rmtree(profile, ignore_errors=True)
 
 
