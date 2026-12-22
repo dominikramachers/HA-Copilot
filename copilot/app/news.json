@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.70.9",
+    "items": [
+      {
+        "de": {
+          "title": "Seiten ansehen klappt zuverlässiger",
+          "text": "Braucht mein Browser beim Start zu lange, versuche ich es jetzt ein zweites Mal, statt beim Ansehen einer Seite aufzugeben."
+        },
+        "en": {
+          "title": "Looking at pages works more reliably",
+          "text": "If my browser takes too long to start, I now try a second time instead of giving up on looking at a page."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.70.8",
     "items": [
       {

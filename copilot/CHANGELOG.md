@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.70.9
 
 Das Ansehen von Seiten scheitert seltener an einem trägen Browser-Start.
 
