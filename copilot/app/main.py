@@ -325,6 +325,16 @@ class VoiceLiveBody(BaseModel):
     sdp: str = Field(min_length=10, max_length=livelib.MAX_SDP)
 
 
+class VoiceLiveSessionBody(BaseModel):
+    session: str = Field(min_length=1, max_length=200)
+
+
+class VoiceLiveEndBody(VoiceLiveSessionBody):
+    reason: str = Field(pattern=r"^(quiet|limit|closed|hidden|connection|remote|aborted)$")
+    confirmed: bool = False
+    seconds: float | None = Field(default=None, ge=0, le=100_000)
+
+
 class VoiceGenderBody(BaseModel):
     gender: str = Field(max_length=8)
 
@@ -1078,6 +1088,8 @@ def register_chat_routes(
     accounts = github_accounts or GithubAccounts(store, Vault(VAULT_PATH))
     images = images or ImageService(settings)
     voice = voice or VoiceService(settings, ha)
+    live_sessions = livelib.LiveSessions(settings.voice_openai_key, voice.transport)
+    app.state.live_sessions = live_sessions
     voice_limit = RateLimiter(90, 60)  # Aufnahmen und Vorlese-Stücke je Person und Minute
 
     def voice_allowed(profile: Profile) -> bool:
@@ -1774,7 +1786,21 @@ def register_chat_routes(
         except VoiceError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         log.info("Sprache: Live-Gespräch begonnen (%s, Stimme %s)", session_id, config["audio"]["output"]["voice"])
-        return {"sdp": answer, "idle": livelib.CLOSE_SECONDS, "max": livelib.MAX_SECONDS}
+        live_sessions.add(session_id, profile.id)
+        return {"sdp": answer, "idle": livelib.CLOSE_SECONDS, "max": livelib.MAX_SECONDS,
+                "session": session_id, "alive": livelib.ALIVE_SECONDS}
+
+    @app.post("/api/voice/live/alive", dependencies=[Depends(write_guard)])
+    async def voice_live_alive(body: VoiceLiveSessionBody, profile: Profile = Depends(current_profile)) -> dict:
+        return {"open": live_sessions.alive(body.session, profile.id)}
+
+    @app.post("/api/voice/live/end", dependencies=[Depends(write_guard)])
+    async def voice_live_end(body: VoiceLiveEndBody, profile: Profile = Depends(current_profile)) -> dict:
+        """Ende eines Live-Gesprächs. Ohne Bestätigung von OpenAI legt das Add-on selbst auf."""
+        reason = {"quiet": "Ruhe", "limit": "längste Dauer", "closed": "Sprachfenster geschlossen", "hidden": "Seite verlassen",
+                  "connection": "Verbindung abgebrochen", "remote": "von OpenAI beendet", "aborted": "Aufbau abgebrochen"}[body.reason]
+        await live_sessions.end(body.session, profile.id, reason, body.confirmed, body.seconds)
+        return {"ok": True}
 
     @app.post("/api/voice/speak", dependencies=[Depends(write_guard)])
     async def voice_speak(body: VoiceTextBody, profile: Profile = Depends(current_profile)) -> Response:
@@ -4621,6 +4647,17 @@ def hub_notifier(settings: Settings, ha: HaApi) -> Callable[[str, str], Awaitabl
     return notify
 
 
+async def _live_loop(apps: list[FastAPI]) -> None:
+    """Wächter über offene Live-Gespräche (kosten nach Dauer)."""
+    while True:
+        await asyncio.sleep(livelib.ALIVE_SECONDS)
+        for app in apps:
+            try:
+                await app.state.live_sessions.sweep()
+            except Exception:
+                log.warning("Live-Gespräche konnten nicht geprüft werden", exc_info=True)
+
+
 async def _hub_loop(settings: Settings, store: Store, ha: HaApi) -> None:
     """Server-Hub (Port 8101): nimmt die Verbindungen der Agenten an. Scheitert er (z. B. Port belegt), läuft der Rest des Add-ons weiter."""
     hub = serverlib.hub_for(store, settings, SERVER_DIR, AGENT_BIN_DIR)
@@ -4690,6 +4727,9 @@ async def _serve(
     snapshots = asyncio.create_task(_snapshot_loop(store))
     sweeper = asyncio.create_task(_sweep_loop(backend, store, settings.voice_chat_days))
     tasks = [snapshots, sweeper]
+    apps = [s.config.app for s in servers]
+    if settings.voice_live:
+        tasks.append(asyncio.create_task(_live_loop(apps)))
     if settings.schedules_enabled:
         tasks.append(asyncio.create_task(scheduler.loop()))
     if settings.servers_enabled:
@@ -4716,6 +4756,8 @@ async def _serve(
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await scheduler.shutdown()
+        for app in apps:
+            await app.state.live_sessions.close_all()  # kein Gespräch bei OpenAI offen zurücklassen
         voice = getattr(backend, "voice", None)
         if voice is not None:
             await voice.close_all()

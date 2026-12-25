@@ -14,7 +14,10 @@ const LIVE = {
   heardAt: 0, saidAt: 0, activeAt: 0, startedAt: 0,
   queue: [], working: false, turn: null, connecting: false,
   jobAt: 0,      // wann zuletzt ein Auftrag mit Text kam
-  idle: 45000, max: 900000,
+  session: null, aliveAt: 0,
+  idle: 45000, max: 900000, alive: 10000,
+  LONG_WAIT: 6000,      // dauert ein Auftrag so lange, sagt die Stimme einmal, dass sie noch dran ist
+  CLOSE_WAIT: 3000,     // so lange auf die Bestätigung des Endes warten
   CONNECT_WAIT: 12000,  // so lange darf der Verbindungsaufbau dauern (ms)
   SETTLE: 500,          // so lange Ruhe im Gehörten, dann gilt der Auftrag als vollständig
   SETTLE_MAX: 2000,
@@ -37,7 +40,7 @@ async function startLive(token) {
     if (!VOICE.open || token !== VOICE.token) { mic.getTracks().forEach((t) => t.stop()); return true; }
     mic.getAudioTracks().forEach((t) => { t.enabled = !VOICE.muted; });
     const pc = new RTCPeerConnection();
-    Object.assign(LIVE, { pc, mic, token, ready: false, heard: "", line: "", said: "", heardAt: 0, saidAt: 0, jobAt: 0, queue: [], working: false, startedAt: Date.now(), activeAt: Date.now() });
+    Object.assign(LIVE, { pc, mic, token, session: null, aliveAt: 0, ready: false, heard: "", line: "", said: "", heardAt: 0, saidAt: 0, jobAt: 0, queue: [], working: false, startedAt: Date.now(), activeAt: Date.now() });
     pc.addTrack(mic.getAudioTracks()[0], mic);
     pc.addTransceiver("video", { direction: "sendonly" }); // von OpenAI so vorgegeben; die Kamera wird nicht geöffnet
     pc.ontrack = (event) => {
@@ -55,15 +58,19 @@ async function startLive(token) {
       liveEvent(data);
     };
     pc.onconnectionstatechange = () => {
-      if (LIVE.pc === pc && pc.connectionState === "failed") endLive(tr("Die Verbindung ist abgebrochen. Tippe zum Sprechen."));
+      if (LIVE.pc === pc && pc.connectionState === "failed") endLive(tr("Die Verbindung ist abgebrochen. Tippe zum Sprechen."), "connection");
     };
     await pc.setLocalDescription(await pc.createOffer());
     await iceGathered(pc);
     if (LIVE.pc !== pc) return true;
     const answer = await api("api/voice/live", { method: "POST", body: JSON.stringify({ sdp: pc.localDescription.sdp }) });
-    if (LIVE.pc !== pc) return true;
+    // Inzwischen abgebrochen: OpenAI hat die Sitzung trotzdem angelegt und rechnet, also gleich beenden.
+    if (LIVE.pc !== pc) { reportLiveEnd(answer.session, "aborted"); return true; }
+    LIVE.session = answer.session;
+    LIVE.aliveAt = Date.now();
     LIVE.idle = (answer.idle || 45) * 1000;
     LIVE.max = (answer.max || 900) * 1000;
+    LIVE.alive = (answer.alive || 10) * 1000;
     await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
     if (LIVE.pc !== pc) return true;
     LIVE.startedAt = LIVE.activeAt = Date.now();
@@ -71,7 +78,7 @@ async function startLive(token) {
     return true;
   } catch (err) {
     LIVE.connecting = false;
-    stopLive();
+    stopLive("aborted");
     if (!VOICE.open || token !== VOICE.token) return true;
     if (!["NotAllowedError", "SecurityError", "NotFoundError"].includes(err?.name)) {
       toast(`${err?.message || tr("Das Live-Gespräch kommt nicht zustande.")} ${tr("Ich höre dir stattdessen Satz für Satz zu.")}`);
@@ -117,7 +124,7 @@ function liveEvent(event) {
     if (!LIVE.queue.length && (pause > LIVE.FORGET || (pause > LIVE.NEW_SENTENCE && LIVE.saidAt > LIVE.heardAt))) LIVE.heard = "";
     LIVE.heard += event.delta || "";
     LIVE.line += event.delta || "";
-    LIVE.heardAt = LIVE.activeAt = now;
+    LIVE.heardAt = now; // hält das Gespräch nicht offen: Fernseher und Unterhaltungen sollen nicht weiterkosten
     VOICE.target = 0.6;
     $("voice-said").textContent = LIVE.line.trim();
     if (VOICE.state !== "listening" && !LIVE.working) liveListening();
@@ -131,10 +138,13 @@ function liveEvent(event) {
     if (VOICE.state !== "speaking") setVoiceState("speaking");
   } else if (event.type === "session.delegation.created") {
     LIVE.activeAt = now;
-    LIVE.queue.push({ id: event.delegation?.id ?? null, at: now });
+    const id = event.delegation?.id ?? null;
+    // Bestellt die automatische Zwischenansage („Alles klar, Moment“) ab, ohne selbst etwas zu sagen.
+    liveSend("session.thinking.append", { delegation_id: id, content: "" });
+    LIVE.queue.push({ id, at: now });
     runDelegations();
   } else if (event.type === "session.closed") {
-    endLive();
+    endLive("", "remote", event);
   } else if (event.type === "error") {
     console.warn("live", event.error?.message || event.error?.code || event);
   }
@@ -144,12 +154,36 @@ function liveWatch() {
   if (!liveActive()) return;
   const now = Date.now();
   if (!LIVE.ready) {
-    if (now - LIVE.startedAt > LIVE.CONNECT_WAIT) endLive(tr("Das Live-Gespräch kommt nicht zustande. Tippe zum Sprechen."));
+    if (now - LIVE.startedAt > LIVE.CONNECT_WAIT) endLive(tr("Das Live-Gespräch kommt nicht zustande. Tippe zum Sprechen."), "connection");
     return;
   }
   if (VOICE.state === "speaking" && now - LIVE.saidAt > 1200) liveListening();
-  const quiet = !LIVE.working && !LIVE.queue.length && now - LIVE.activeAt > LIVE.idle;
-  if (quiet || now - LIVE.startedAt > LIVE.max) endLive(); // nicht offen lassen: jede Minute kostet
+  if (now - LIVE.aliveAt >= LIVE.alive) liveAlive();
+  // Ruhe zählt ab der letzten Antwort oder dem letzten Auftrag. Wer gerade spricht, darf ausreden, aber nicht endlos.
+  const since = now - LIVE.activeAt;
+  const quiet = !LIVE.working && !LIVE.queue.length && since > LIVE.idle && (now - LIVE.heardAt > 4000 || since > 2 * LIVE.idle);
+  if (quiet) endLive("", "quiet"); // nicht offen lassen: jede Minute kostet
+  else if (now - LIVE.startedAt > LIVE.max) endLive("", "limit");
+}
+
+// Meldung ans Add-on, dass das Gespräch noch offen ist. Kennt es die Sitzung nicht mehr, ist sie beendet.
+async function liveAlive() {
+  const { pc, session } = LIVE;
+  LIVE.aliveAt = Date.now();
+  if (!session) return;
+  try {
+    const out = await api("api/voice/live/alive", { method: "POST", body: JSON.stringify({ session }) });
+    if (LIVE.pc === pc && out?.open === false) endLive("", "remote");
+  } catch { /* nächste Meldung; bleiben alle aus, legt das Add-on selbst auf */ }
+}
+
+function reportLiveEnd(session, reason, closed = null) {
+  if (!session) return;
+  const seconds = Number(closed?.usage?.seconds);
+  api("api/voice/live/end", {
+    method: "POST", keepalive: true, // geht auch noch hinaus, wenn die Seite gerade verschwindet
+    body: JSON.stringify({ session, reason, confirmed: !!closed, seconds: Number.isFinite(seconds) ? seconds : null }),
+  }).catch(() => {});
 }
 
 // Aufträge nacheinander erledigen: der nächste wartet, bis die Antwort auf den vorigen da ist.
@@ -185,6 +219,7 @@ async function delegateToAssistant(job, text) {
   const turn = { path: "ai", heardAt: Date.now(), stt: Date.now() - job.at, firstText: 0, answerAt: 0, answerSentAt: 0, firstSound: 0, sentences: 0 };
   LIVE.turn = turn;
   const tell = (content) => liveSend("session.commentary.append", { delegation_id: job.id, content });
+  const patience = setTimeout(() => { if (alive() && !turn.sentences) tell(tr("Ich bin noch dran.")); }, LIVE.LONG_WAIT);
   const cut = sentenceCutter((sentence) => {
     for (const part of speechChunks(sentence)) { turn.answerSentAt ||= Date.now(); turn.sentences++; tell(part); }
   });
@@ -209,6 +244,8 @@ async function delegateToAssistant(job, text) {
   } catch (err) {
     if (!alive()) return;
     tell(`${tr("Das hat nicht geklappt")}. ${err?.message || ""}`.trim());
+  } finally {
+    clearTimeout(patience);
   }
   turn.answerAt = Date.now();
   // Die Zeiten erst melden, wenn die Stimme angefangen hat (oder ohne diese Angabe, falls sie stumm bleibt).
@@ -225,20 +262,42 @@ function muteLive(on) {
   else { VOICE.state = "idle"; liveListening(); }
 }
 
-function stopLive() {
-  const { pc, dc, mic, watch } = LIVE;
+// Beenden: Mikrofon sofort frei, dann auf die Bestätigung von OpenAI warten und das Ende ans Add-on melden.
+// „sofort“ gilt, wenn die Seite gleich verschwinden kann; dann legt das Add-on selbst auf.
+function stopLive(reason = "closed", closed = null) {
+  const { pc, dc, mic, watch, session } = LIVE;
   if (!pc) return;
-  liveSend("session.close");
-  Object.assign(LIVE, { pc: null, dc: null, mic: null, watch: null, turn: null, ready: false, queue: [], working: false, heard: "" });
+  if (!closed) liveSend("session.close");
+  Object.assign(LIVE, { pc: null, dc: null, mic: null, watch: null, session: null, turn: null, ready: false, queue: [], working: false, heard: "" });
   clearInterval(watch);
   mic?.getTracks().forEach((t) => t.stop());
   if (VOICE.player) VOICE.player.srcObject = null;
-  if (dc) dc.onmessage = null;
-  setTimeout(() => { try { pc.close(); } catch { /* schon zu */ } }, 300); // damit „session.close“ noch ankommt
   VOICE.level = 0;
+  let done = false, timer = 0;
+  const finish = (event) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    if (dc) dc.onmessage = null;
+    try { pc.close(); } catch { /* schon zu */ }
+    reportLiveEnd(session, reason, event);
+  };
+  if (reason === "hidden") { finish(null); return; } // nicht warten: die Seite kann jeden Moment stillstehen
+  if (closed || dc?.readyState !== "open") { finish(closed); return; }
+  dc.onmessage = (message) => {
+    try {
+      const data = JSON.parse(message.data);
+      if (data.type === "session.closed") finish(data);
+    } catch { /* unlesbar */ }
+  };
+  timer = setTimeout(() => finish(null), LIVE.CLOSE_WAIT);
 }
 
-function endLive(message = "") {
-  stopLive();
+function endLive(message = "", reason = "closed", closed = null) {
+  stopLive(reason, closed);
   if (VOICE.open) setVoiceState("idle", message || tr("Gespräch beendet. Tippe zum Sprechen."));
 }
+
+// Seite verlassen, Bildschirm aus oder App im Hintergrund: ein Live-Gespräch läuft dort nicht weiter.
+document.addEventListener("visibilitychange", () => { if (document.hidden && liveActive()) endLive("", "hidden"); });
+window.addEventListener("pagehide", () => { if (liveActive()) endLive("", "hidden"); });
