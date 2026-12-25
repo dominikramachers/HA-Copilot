@@ -168,8 +168,10 @@ func Run(ctx context.Context, name string, args ...string) (string, error) {
 var (
 	privateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)`)
 	secretAssign    = regexp.MustCompile(`(?i)\b(password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|authorization|bearer)(["']?\s*[:=]\s*["']?|\s+)([^\s"',;]{3,})`)
-	authScheme      = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}`)
-	credentialURL   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+):[^\s@/]+@`)
+	// Namen mit Vor- oder Nachsatz („DB_PASSWORD=…“, „SECRET_KEY: …“, „define('DB_PASSWORD', '…')“, „PrivateKey = …“)
+	namedSecret   = regexp.MustCompile(`(?i)((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|preshared[_-]?key)[A-Za-z0-9_-]*)(["']?\s*[:=]\s*["']?|["']\s*,\s*["'])([^\s"',;*]{3,})`)
+	authScheme    = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}`)
+	credentialURL = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+):[^\s@/]+@`)
 )
 
 // Redact entfernt offensichtliche Geheimnisse aus einer Ausgabe (Schlüsselblöcke, „password=…“, Zugangsdaten in Adressen).
@@ -178,7 +180,8 @@ func Redact(s string) string {
 	s = privateKeyBlock.ReplaceAllString(s, "[private key removed]")
 	s = credentialURL.ReplaceAllString(s, "$1:***@")
 	s = authScheme.ReplaceAllString(s, "$1 ***")
-	return secretAssign.ReplaceAllString(s, "$1$2***")
+	s = secretAssign.ReplaceAllString(s, "$1$2***")
+	return namedSecret.ReplaceAllString(s, "$1$2***")
 }
 
 // Clean macht eine Ausgabe sendefertig: gültiges UTF-8, keine Steuerzeichen außer Zeilenumbruch und Tabulator, begrenzte Länge.

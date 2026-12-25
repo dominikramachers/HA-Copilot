@@ -318,7 +318,7 @@ def test_install_script_route_passes_the_choice_on(tmp_path, monkeypatch):
 # ------------------------------------------------------------------------------- „Für diesen Server im Chat immer“
 
 
-def chat_allow_box(tmp_path, decisions, allowed, plan_class=None):
+def chat_allow_box(tmp_path, decisions, allowed, plan_class=None, force=None):
     hub = make_hub(tmp_path)
     for sid, name, fill in (("srv-1", "web01", "ff"), ("srv-2", "db02", "ee")):
         hub.repo.server_create(sid, name, fill * 32, "k" + sid)
@@ -333,7 +333,7 @@ def chat_allow_box(tmp_path, decisions, allowed, plan_class=None):
         return decisions.pop(0)
 
     box = ServerToolbox(fake, settings().profiles[0], record=events.append, next_id=iter(range(1, 99)).__next__, ask=ask,
-                        chat_allowed=lambda sid: sid in allowed, allow_chat=allowed.add)
+                        chat_allowed=lambda sid: sid in allowed, allow_chat=allowed.add, force_confirm=force)
     return {s.name: s for s in box.specs()}, fake, events, asked, hub
 
 
@@ -363,6 +363,23 @@ def test_chat_allow_can_be_given_for_a_second_server_separately(tmp_path):
     assert allowed == {"srv-1", "srv-2"}
     asyncio.run(run({"server": "db02", "unit": "postgresql.service", "action": "stop"}))
     assert len(asked) == 2 and len(fake.executed) == 3
+
+
+def test_chat_allow_does_not_apply_after_foreign_content(tmp_path):
+    allowed, foreign = {"srv-1"}, {"seen": False}
+    specs, fake, events, asked, hub = chat_allow_box(tmp_path, ["deny"], allowed, force=lambda: foreign["seen"])
+    run = specs["server_service"].handler
+    asyncio.run(run({"server": "web01", "unit": "nginx.service", "action": "restart"}))
+    assert asked == [] and len(fake.executed) == 1
+    foreign["seen"] = True  # die KI hat inzwischen eine Webseite oder Datei gelesen
+    asyncio.run(run({"server": "web01", "unit": "nginx.service", "action": "stop"}))
+    assert len(asked) == 1 and asked[0][1] is False and len(fake.executed) == 1  # wieder fragen, ohne „im Chat immer“
+
+
+def test_server_reads_alone_do_not_end_the_chat_allow():
+    from app.main import EXTERNAL_KINDS, SERVER_FOREIGN_KINDS
+    assert set(EXTERNAL_KINDS) - set(SERVER_FOREIGN_KINDS) == {"srv-read", "srv-write"}
+    assert {"web", "gh-read", "mcp-read", "file-read"} <= set(SERVER_FOREIGN_KINDS)
 
 
 def test_chat_allow_is_not_offered_or_used_for_level_3(tmp_path):

@@ -15,6 +15,14 @@ Sprechen wird deutlich schneller, und jede Person wählt eine weibliche oder mä
 - **Weniger Verbrauch:** seltene Werkzeuge erst bei Bedarf (rund 6 700 Zeichen je Runde), große Ergebnisse bei 30 000 Zeichen gekürzt.
 - **Sicherheit:** Browser des Add-ons als eigener Benutzer und ohne WebRTC, Datenordner nur für das Add-on lesbar, Konnektoren nur zur geprüften Adresse, Vorschau nimmt Skripten WebRTC, entferntes `entra_upn` beendet Entra-Anmeldungen auch bei gebundenem Konto.
 - **README** neu gestaltet.
+- **Server-Agent gehärtet** (Prüfung des Programms; wirkt, sobald der Agent auf dem Server aktualisiert ist):
+  - Ohne `update_key` lädt der Root-Helfer eine neue Fassung selbst vom Hub (CA in `/etc/copilot-agent/hub-ca`). Bisher hätte ein gekaperter Agent-Benutzer dem Helfer ein eigenes Programm unterschieben und so Root-Rechte bekommen können.
+  - Dateien schreibt der Helfer nur noch über das ohne Links geöffnete Verzeichnis; ein nachträglich getauschter Ordner lenkt das Schreiben nicht um. Weitere Anmelde- und Startdateien sind gesperrt.
+  - Paketnamen, die apt als Gegenteil liest (`name-` bei install), werden abgelehnt; der Root-Helfer macht den Trockenlauf selbst noch einmal.
+  - Gesperrte Befehle bleiben auch hinter `env`, `timeout`, `nice`, `sudo` u. a. gesperrt; Befehle, die nur lesend aussehen, aber schreiben oder starten (`rpm --pipe`, `sort -o`, `ss -K`), sind Stufe 2.
+  - Mehr Geheimnisse werden geschwärzt (`DB_PASSWORD=…`, `SECRET_KEY`, WireGuard-Schlüssel) und weitere Dateien gar nicht gelesen (Shell-Verlauf, Cloud-Zugänge). Geschwärzte Platzhalter (`***`) werden nie über ein echtes Geheimnis in eine Datei geschrieben.
+  - Der Anmeldeschlüssel steht beim Installieren nicht mehr in der Prozessliste. Die Programme werden mit Go 1.27 gebaut.
+- **Server-Änderungen** fragen nach Inhalten aus Web, Konnektoren oder Dateien auch bei „im Chat immer“ wieder.
 
 - **Live-Gespräch (neu, `voice.live`, Standard aus).** Durchgehend sprechen über GPT-Live von OpenAI (WebRTC, `gpt-live-1.2`): keine Knöpfe, keine Wartezeit, Dazwischenreden möglich. Aufträge gehen an den schnellen Pfad bzw. an Claude, Rechte und Sperren bleiben. Der Schlüssel bleibt im Add-on (`POST /api/voice/live`), der Datenkanal des Browsers ist auf Ergebnisse, Stumm und Beenden beschränkt. Kostet bei OpenAI je Minute; endet nach 45 Sekunden Ruhe. Noch nicht gegen die echte OpenAI-Schnittstelle geprüft.
 - **Antworttext im Sprachfenster** wird bei niedrigen Fenstern nicht mehr von den Knöpfen verdeckt.

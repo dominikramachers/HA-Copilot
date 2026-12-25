@@ -288,7 +288,10 @@ func classifyPackage(args Args) (Action, error) {
 		return Action{}, errors.New("auto needs a list of packages")
 	}
 	for _, p := range pkgs {
-		if !tools.ValidPackageName(manager, p) {
+		// apt liest ein „-“ am Ende als „entfernen“ (auch bei install) und bei remove ein „+“ als „installieren“: solche Angaben
+		// würden auf der Karte das Gegenteil von dem sagen, was passiert.
+		reversed := manager == tools.PkgApt && (strings.HasSuffix(p, "-") || (action == "remove" && strings.HasSuffix(p, "+") && !strings.HasSuffix(p, "++")))
+		if reversed || !tools.ValidPackageName(manager, p) {
 			return Action{}, fmt.Errorf("invalid package name: %q (%s)", p, tools.PackageNameHint(manager))
 		}
 	}
@@ -447,7 +450,7 @@ var (
 	// Lesende Unterbefehle von dnf (ohne „history“, „makecache“ und alles, was Pakete oder Quellen ändert).
 	dnfRead       = map[string]bool{"list": true, "info": true, "search": true, "repolist": true, "repoquery": true, "provides": true, "whatprovides": true, "check-update": true, "updateinfo": true, "deplist": true}
 	ipWrite       = map[string]bool{"add": true, "del": true, "delete": true, "set": true, "flush": true, "change": true, "replace": true, "append": true, "up": true, "down": true}
-	journalForbid = []string{"--vacuum", "--rotate", "--flush", "--sync", "--setup-keys", "--update-catalog", "--relinquish", "--smart-relinquish", "--sign"}
+	journalForbid = []string{"--cursor-file", "--vacuum", "--rotate", "--flush", "--sync", "--setup-keys", "--update-catalog", "--relinquish", "--smart-relinquish", "--sign"}
 )
 
 func isFlag(s string) bool { return strings.HasPrefix(s, "-") && len(s) > 1 }
@@ -469,9 +472,93 @@ func recursiveFlag(args []string) bool {
 	return false
 }
 
+// changesSomething erkennt Schalter, mit denen ein sonst lesendes Programm schreibt, etwas beendet oder ein anderes startet.
+func changesSomething(base string, rest []string) bool {
+	for _, s := range rest {
+		long, _, _ := strings.Cut(s, "=")
+		short := isFlag(s) && !strings.HasPrefix(s, "--")
+		switch base {
+		case "sort": // -o schreibt eine Datei, --compress-program startet ein Programm (auch abgekürzt)
+			if (short && strings.Contains(s, "o")) || (len(long) > 2 && (strings.HasPrefix("--output", long) || strings.HasPrefix("--compress-program", long))) {
+				return true
+			}
+		case "ss": // -K beendet Verbindungen
+			if (short && strings.Contains(s, "K")) || (len(long) > 2 && strings.HasPrefix("--kill", long)) {
+				return true
+			}
+		case "file": // -C schreibt eine übersetzte Datenbank
+			if (short && strings.Contains(s, "C")) || (len(long) > 3 && strings.HasPrefix("--compile", long)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// rpmRunsMacros: rpm führt beim Auswerten von Makros Shell-Befehle aus („--eval“, „-E“, „--define“, „%(…)“) und „--pipe“ auch.
+func rpmRunsMacros(rest []string) bool {
+	for _, s := range rest {
+		long, _, _ := strings.Cut(s, "=")
+		if strings.Contains(s, "%(") || strings.Contains(s, "%{lua:") {
+			return true
+		}
+		if isFlag(s) && !strings.HasPrefix(s, "--") && strings.ContainsAny(s, "ED") {
+			return true
+		}
+		if len(long) > 3 {
+			for _, bad := range []string{"--eval", "--define", "--pipe", "--macros", "--load", "--rcfile", "--specfile", "--predefine"} {
+				if strings.HasPrefix(bad, long) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// wrappers sind Programme, die ein anderes starten: welche Schalter einen eigenen Wert haben und wie viele Angaben vor dem Programm
+// stehen (timeout 5 …, chroot /mnt …).
+var wrappers = map[string]struct {
+	values string
+	args   int
+}{
+	"env": {"-u --unset -C --chdir", 0}, "nice": {"-n --adjustment", 0}, "nohup": {"", 0}, "setsid": {"", 0}, "busybox": {"", 0},
+	"timeout": {"-s --signal -k --kill-after", 1}, "ionice": {"-c --class -n --classdata", 0}, "stdbuf": {"-i -o -e", 0},
+	"chroot": {"", 1}, "chrt": {"", 1}, "taskset": {"", 1}, "flock": {"-w --timeout -E --conflict-exit-code", 1},
+	"sudo": {"-u --user -g --group -C -h --host -p --prompt -r -t -D --chdir -R -T -U", 0}, "doas": {"-u -C -a", 0},
+	"xargs": {"-I -n --max-args -P --max-procs -L -a --arg-file -d --delimiter -E -s", 0},
+}
+
+var assignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// wrapped gibt die Argumentliste des gestarteten Programms zurück (nil, wenn base keines dieser Programme ist).
+func wrapped(base string, rest []string) []string {
+	w, ok := wrappers[base]
+	if !ok {
+		return nil
+	}
+	values := " " + w.values + " "
+	skip := w.args
+	for i := 0; i < len(rest); i++ {
+		s := rest[i]
+		switch {
+		case isFlag(s):
+			if !strings.Contains(s, "=") && strings.Contains(values, " "+s+" ") {
+				i++
+			}
+		case assignRe.MatchString(s):
+		case skip > 0:
+			skip--
+		default:
+			return rest[i:]
+		}
+	}
+	return nil
+}
+
 // Muster für Shell-Skripte (Stufe 3). Das ist eine Annäherung: jedes Skript ist ohnehin mindestens Stufe 2 und wird wörtlich gezeigt.
 var scriptDeny = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(^|[\s;&|(` + "`" + `])(mkfs(\.\w+)?|mke2fs|mkswap|wipefs|fdisk|sfdisk|parted|sgdisk|shred|blkdiscard|reboot|poweroff|shutdown|halt|telinit|passwd|chpasswd|usermod|userdel|deluser|useradd|adduser|visudo|insmod|rmmod|modprobe|cryptsetup|kexec)([\s;&|)]|$)`),
+	regexp.MustCompile(`(?i)(^|[\s;&|(` + "`" + `])((/usr)?/s?bin/)?(mkfs(\.\w+)?|mke2fs|mkswap|wipefs|fdisk|sfdisk|parted|sgdisk|shred|blkdiscard|reboot|poweroff|shutdown|halt|telinit|passwd|chpasswd|usermod|userdel|deluser|useradd|adduser|visudo|insmod|rmmod|modprobe|cryptsetup|kexec)([\s;&|)]|$)`),
 	regexp.MustCompile(`(?i)\bdd\b[^\n;|&]*\bof=/dev/`),
 	regexp.MustCompile(`--no-preserve-root`),
 	regexp.MustCompile(`(?i)\brm\b[^\n;|&]*\s-[a-zA-Z]*[rR][^\n;|&]*\s/(etc|usr|bin|sbin|lib|lib32|lib64|boot|var|dev|proc|sys|root|home|opt|srv|run)?(/\*?)?(\s|$|;|&|\|)`),
@@ -507,6 +594,12 @@ func argvClass(argv []string) (int, Msg) {
 		}
 	}
 	switch base {
+	case "service":
+		if len(rest) >= 2 && rest[1] == "stop" {
+			if b := unitBase(rest[0]); matchesUnit(b, neverUnits) || matchesUnit(b, lockoutUnits) {
+				return 3, T("run.lockout", "Risk of lockout: this service must not be stopped or disabled.")
+			}
+		}
 	case "dd":
 		for _, s := range rest {
 			if strings.HasPrefix(s, "of=/dev/") {
@@ -585,8 +678,17 @@ func argvClass(argv []string) (int, Msg) {
 		}
 		return 2, T("run.shell", "A shell can do anything.")
 	}
+	// Programme, die ein anderes starten („env reboot“): Ist das gestartete gesperrt, ist es der ganze Befehl
+	if inner := wrapped(base, rest); inner != nil {
+		if class, reason := argvClass(inner); class >= 3 {
+			return class, reason
+		}
+	}
 	// lesende Befehle
 	if readCmds[base] {
+		if changesSomething(base, rest) {
+			return 2, T("run.unknown", "Unknown command: it may make changes that cannot be classified.")
+		}
 		for _, s := range rest {
 			if tools.SensitivePath(s) {
 				return 2, T("run.sensitive", "Accesses files that may be confidential.")
@@ -597,6 +699,9 @@ func argvClass(argv []string) (int, Msg) {
 	switch base {
 	case "ip":
 		for _, s := range rest {
+			if s == "exec" || s == "-b" || s == "-batch" {
+				return 2, T("run.unknown", "Unknown command: it may make changes that cannot be classified.")
+			}
 			if ipWrite[s] {
 				return 2, T("run.ip_write", "Changes the network settings.")
 			}
@@ -613,7 +718,7 @@ func argvClass(argv []string) (int, Msg) {
 		return 1, msgRead
 	case "rpm":
 		// nur Abfragen (-q…) und Überprüfen (-V…); „--eval“ führt Shell-Makros aus, alles andere ändert Pakete
-		if len(rest) > 0 && (strings.HasPrefix(rest[0], "-q") || strings.HasPrefix(rest[0], "-V") || rest[0] == "--query" || rest[0] == "--verify") && !strings.Contains(strings.Join(rest, " "), "--eval") {
+		if len(rest) > 0 && (strings.HasPrefix(rest[0], "-q") || strings.HasPrefix(rest[0], "-V") || rest[0] == "--query" || rest[0] == "--verify") && !rpmRunsMacros(rest) {
 			return 1, msgRead
 		}
 		return 2, T("run.pkg_write", "Changes packages or containers.")

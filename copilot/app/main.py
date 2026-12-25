@@ -198,6 +198,9 @@ SECURITY_HEADERS = {
 
 # Aktionsarten, nach denen fremde Inhalte im Chat sein können: danach fragen schreibende Werkzeuge immer nach
 EXTERNAL_KINDS = ("web", "gh-read", "file-read", "skill-ext", "mcp-read", "mcp-write", "srv-read", "srv-write")  # fremde Inhalte gelesen
+# Vor Änderungen auf Servern: nach diesen Inhalten gilt „im Chat immer“ nicht. Lesen auf dem Server selbst zählt nicht mit, sonst
+# wäre nach jedem Blick ins Protokoll wieder zu fragen.
+SERVER_FOREIGN_KINDS = tuple(k for k in EXTERNAL_KINDS if k not in ("srv-read", "srv-write"))
 TAINTING_KINDS = frozenset({"read", "execute", "write", "knowledge", "gh-read", "gh-write", "web", "file-read", "skill-ext", "mcp-read", "mcp-write", "srv-read", "srv-write"})
 
 
@@ -3720,6 +3723,7 @@ def register_chat_routes(
                 server_hub, profile, record=run.push, next_id=run.next_tool_id, ask=ask_server,
                 chat_allowed=lambda sid: (profile.id, chat_id, sid) in server_allow,
                 allow_chat=lambda sid: server_allow.add((profile.id, chat_id, sid)),
+                force_confirm=lambda: imported or any(a["kind"] in SERVER_FOREIGN_KINDS and not a.get("own") for a in run.actions.values()),
             )
             specs += server_box.specs()
             server_note = server_box.note()

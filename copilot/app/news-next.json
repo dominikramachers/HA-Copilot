@@ -1,6 +1,16 @@
 [
   {
     "de": {
+      "title": "Deine Server sind besser geschützt",
+      "text": "Nach Inhalten aus dem Web oder aus Dateien frage ich vor Änderungen wieder nach. Aktualisiere bitte den Agenten auf der Seite „Server“, damit auch dort der neue Schutz gilt."
+    },
+    "en": {
+      "title": "Your servers are better protected",
+      "text": "After content from the web or from files, I ask again before changes. Please update the agent on the “Servers” page so the new protection applies there too."
+    }
+  },
+  {
+    "de": {
       "title": "Ich frage seltener nach",
       "text": "Bei GitHub kannst du mir ein Repo für diesen Chat freigeben. Vor Mergen, Änderungen am Hauptzweig und Löschen frage ich weiterhin immer."
     },

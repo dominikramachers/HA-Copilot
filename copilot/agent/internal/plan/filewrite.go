@@ -38,11 +38,13 @@ var (
 		"/proc", "/sys", "/dev", "/boot", "/run", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/usr/bin", "/usr/sbin", "/usr/lib",
 		"/usr/local/bin", "/usr/local/sbin", "/etc/ssh", "/etc/pam.d", "/etc/security", "/etc/sudoers.d", "/etc/copilot-agent",
 		"/var/lib/copilot-agent", "/root", "/etc/systemd/system/copilot-", "/lib/systemd/system/copilot-",
+		"/etc/polkit-1", "/etc/grub.d", "/etc/default/grub.d", "/etc/ld.so.conf.d",
 	}
 	writeDenyExact = map[string]bool{
 		"/etc/passwd": true, "/etc/shadow": true, "/etc/group": true, "/etc/gshadow": true, "/etc/sudoers": true, "/etc/fstab": true,
 		"/etc/crypttab": true, "/etc/passwd-": true, "/etc/shadow-": true, "/etc/ld.so.preload": true, "/etc/ld.so.conf": true,
 		"/etc/nsswitch.conf": true, "/etc/login.defs": true, "/etc/inittab": true, "/etc/securetty": true,
+		"/etc/pam.conf": true, "/etc/nologin": true, "/etc/default/grub": true, "/etc/subuid": true, "/etc/subgid": true,
 	}
 )
 
@@ -98,11 +100,15 @@ func readConfined(pol policy.Policy, real string) (os.FileInfo, string, string, 
 	if info.Size() > maxFileBytes {
 		return nil, "", "", fmt.Errorf("the file is larger than %d KiB; it is not edited through the AI", maxFileBytes/1024)
 	}
-	f, err := root.Open(rel)
+	// O_NONBLOCK: eine nach der Prüfung untergeschobene Pipe hält niemanden auf
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return info, "", baseUnreadable, nil
 	}
 	defer f.Close()
+	if now, err := f.Stat(); err != nil || !now.Mode().IsRegular() {
+		return nil, "", "", errors.New("the path is not a regular file")
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
 	if err != nil {
 		return info, "", baseUnreadable, nil
@@ -201,6 +207,9 @@ func (m *Manager) previewFileWrite(a Action) (Msg, Action, error) {
 	if !exists {
 		return filePreviewNew(real, next), a, nil
 	}
+	if writesPlaceholders(old, next) {
+		return Msg{}, a, errPlaceholders
+	}
 	diff, added, removed := UnifiedDiff(old, next)
 	if diff == "" {
 		return T("file.preview_same", "The file already has exactly this content; nothing would change."), a, nil
@@ -208,6 +217,22 @@ func (m *Manager) previewFileWrite(a Action) (Msg, Action, error) {
 	head := T("file.preview_diff", "Changes to {path}: {added} line(s) added, {removed} removed.", "path", real, "added", strconv.Itoa(added), "removed", strconv.Itoa(removed))
 	head.Then = []Msg{Plain(clip(diff, 5000))}
 	return head, a, nil
+}
+
+var errPlaceholders = errors.New("the new text contains *** or a removed-key note where this file holds a secret. You only see hidden values: " +
+	"writing them back would destroy the real ones. Change just the other lines with a command (for example sed), or let the person edit the file")
+
+// writesPlaceholders: Die Datei enthält Geheimnisse (die KI sieht sie nur geschwärzt) und der neue Text mehr Platzhalter als vorher.
+func writesPlaceholders(old, next string) bool {
+	if tools.Redact(old) == old {
+		return false
+	}
+	for _, mark := range []string{"***", "[private key removed]"} {
+		if strings.Count(next, mark) > strings.Count(old, mark) {
+			return true
+		}
+	}
+	return false
 }
 
 func filePreviewNew(real, content string) Msg {
@@ -239,9 +264,29 @@ func ApplyFileWrite(a Action, pol policy.Policy) (string, error) {
 	if writeDenied(real) || !pol.WriteAllowed(real) {
 		return "", errors.New("writing to this path is not allowed")
 	}
-	old, hash, err := currentBase(pol, real, exists)
+	// Ab hier geht alles über das geöffnete Verzeichnis: Es wird Schritt für Schritt ohne Links geöffnet. Tauscht jemand mit
+	// Schreibrechten (etwa in /home oder /var/www) danach einen Ordner gegen einen Link, schreibt root trotzdem nicht woanders hin.
+	dirFile, err := openDirNoLinks(filepath.Dir(real))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("the path changed since the preview: %v", err)
+	}
+	defer dirFile.Close()
+	at := fmt.Sprintf("/proc/self/fd/%d", dirFile.Fd())
+	name := filepath.Base(real)
+	// Meldungen nennen den echten Ordner, nicht den geöffneten Deskriptor
+	shown := func(err error) string { return strings.ReplaceAll(err.Error(), at, filepath.Dir(real)) }
+	perm, uid, gid := os.FileMode(0o644), 0, 0
+	var old, hash string
+	if exists {
+		info, content, err := readNoLinks(at + "/" + name)
+		if err != nil {
+			return "", err
+		}
+		old, hash = content, sha([]byte(content))
+		perm = info.Mode().Perm()
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			uid, gid = int(st.Uid), int(st.Gid)
+		}
 	}
 	if base != baseUnreadable && hash != base {
 		return "", errors.New("the file changed since the preview; please prepare the change again")
@@ -250,41 +295,32 @@ func ApplyFileWrite(a Action, pol policy.Policy) (string, error) {
 	if mode == "append" {
 		next = old + content
 	}
+	if exists && writesPlaceholders(old, next) {
+		return "", errPlaceholders
+	}
 	if len(next) > maxFileBytes {
 		return "", fmt.Errorf("the result would be larger than %d KiB", maxFileBytes/1024)
 	}
-	perm, uid, gid := os.FileMode(0o644), 0, 0
 	var backup string
 	if exists {
-		info, _, _, err := readConfined(pol, real)
-		if err != nil {
-			return "", err
+		suffix := backupInfix + time.Now().UTC().Format("20060102-150405")
+		if err := writeNew(at+"/"+name+suffix, []byte(old), perm, uid, gid); err != nil {
+			return "", fmt.Errorf("backup failed: %s", shown(err))
 		}
-		perm = info.Mode().Perm()
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			uid, gid = int(st.Uid), int(st.Gid)
-		}
-		data := []byte(old) // der Inhalt, dessen Hash gerade mit der Vorschau verglichen wurde
-		if hash == baseUnreadable {
-			return "", errors.New("the current content cannot be read, so no backup copy can be made")
-		}
-		backup = real + backupInfix + time.Now().UTC().Format("20060102-150405")
-		if err := writeNew(backup, data, perm, uid, gid); err != nil {
-			return "", fmt.Errorf("backup failed: %v", err)
-		}
+		backup = real + suffix
 	}
 	rnd := make([]byte, 6)
 	_, _ = rand.Read(rnd)
-	tmp := filepath.Join(filepath.Dir(real), "."+filepath.Base(real)+".copilot-tmp-"+hex.EncodeToString(rnd))
+	tmp := at + "/." + name + ".copilot-tmp-" + hex.EncodeToString(rnd)
 	if err := writeNew(tmp, []byte(next), perm, uid, gid); err != nil {
-		return "", err
+		return "", errors.New(shown(err))
 	}
-	if err := os.Rename(tmp, real); err != nil {
+	if err := os.Rename(tmp, at+"/"+name); err != nil {
 		_ = os.Remove(tmp)
-		return "", err
+		return "", errors.New(shown(err))
 	}
 	if exists {
-		pruneBackups(real)
+		pruneBackups(at, name)
 	}
 	out := fmt.Sprintf("Wrote %d bytes to %s (mode %04o).\n", len(next), real, perm)
 	if backup != "" {
@@ -329,9 +365,54 @@ func writeNew(path string, data []byte, perm os.FileMode, uid, gid int) error {
 	return nil
 }
 
+// openDirNoLinks öffnet ein bereits aufgelöstes Verzeichnis Name für Name und folgt dabei keinem Link.
+func openDirNoLinks(dir string) (*os.File, error) {
+	const flags = syscall.O_RDONLY | syscall.O_DIRECTORY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+	fd, err := syscall.Open("/", flags, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range strings.Split(strings.Trim(dir, "/"), "/") {
+		if name == "" {
+			continue
+		}
+		next, err := syscall.Openat(fd, name, flags, 0)
+		_ = syscall.Close(fd)
+		if err != nil {
+			return nil, &os.PathError{Op: "open", Path: dir, Err: err}
+		}
+		fd = next
+	}
+	return os.NewFile(uintptr(fd), dir), nil
+}
+
+// readNoLinks liest die bestehende Datei samt ihren Angaben aus demselben geöffneten Deskriptor.
+func readNoLinks(path string) (os.FileInfo, string, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, "", errors.New("the current content cannot be read, so no backup copy can be made")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, "", err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "", errors.New("the path is not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	if err != nil {
+		return nil, "", errors.New("the current content cannot be read, so no backup copy can be made")
+	}
+	if len(data) > maxFileBytes {
+		return nil, "", fmt.Errorf("the file is larger than %d KiB; it is not edited through the AI", maxFileBytes/1024)
+	}
+	return info, string(data), nil
+}
+
 // pruneBackups behält die neuesten Sicherungskopien einer Datei.
-func pruneBackups(real string) {
-	dir, name := filepath.Dir(real), filepath.Base(real)+backupInfix
+func pruneBackups(dir, file string) {
+	name := file + backupInfix
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return

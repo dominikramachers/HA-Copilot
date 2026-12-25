@@ -35,6 +35,8 @@ type Installer struct {
 	AgentUID int
 	Current  string // Fassung des laufenden Helfers
 	Arch     string
+	// Fetch lädt ohne update_key die neue Fassung selbst vom Hub (HubFetcher).
+	Fetch Fetcher
 	// Restart startet Agent und Helfer neu (nach der Antwort). Watchdog plant einen unabhängigen Rücksetzer; CancelWatchdog nimmt ihn zurück.
 	Restart        func()
 	Watchdog       func(after time.Duration, version string)
@@ -104,39 +106,22 @@ func (in *Installer) Install(pol policy.Policy, req Request) (string, error) {
 			return "", err
 		}
 	}
-	// Die Datei wird über den geöffneten Dateideskriptor gelesen (keine Lücke zwischen Prüfen und Verwenden) und in eine Datei
-	// kopiert, die nur root beschreiben kann.
-	src, err := os.OpenFile(in.staged(), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return "", fmt.Errorf("the downloaded file is not there: %v", err)
-	}
-	defer src.Close()
-	info, err := src.Stat()
-	if err != nil {
-		return "", err
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || !ok || (int(st.Uid) != in.AgentUID && st.Uid != 0) || info.Size() != req.Size {
-		return "", errors.New("the downloaded file does not look as expected")
-	}
+	// Die neue Datei entsteht in einem Verzeichnis, das nur root beschreibt. Mit update_key darf sie aus dem Verzeichnis des Agenten
+	// kommen (die Signatur oben bindet ihre Prüfsumme); ohne Schlüssel lädt der Helfer sie selbst vom Hub.
 	tmp := in.Bin + newSuffix
 	_ = os.Remove(tmp)
-	dst, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
-	if err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(dst, h), io.LimitReader(src, MaxSize))
-	if cerr := dst.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-		return "", err
-	}
-	if hex.EncodeToString(h.Sum(nil)) != req.SHA256 {
-		_ = os.Remove(tmp)
-		return "", errors.New("the checksum of the staged file does not match the offer")
+	if pol.UpdateKey != "" {
+		if err := in.copyStaged(tmp, req); err != nil {
+			return "", err
+		}
+	} else {
+		if in.Fetch == nil {
+			return "", errors.New("this helper cannot download updates itself; set update_key in the policy")
+		}
+		if err := in.Fetch(context.Background(), in.Arch, tmp, req.Offer); err != nil {
+			_ = os.Remove(tmp)
+			return "", err
+		}
 	}
 	_ = os.Chmod(tmp, 0o755)
 	if err := SelfTest(context.Background(), tmp, req.Version); err != nil {
@@ -168,6 +153,42 @@ func (in *Installer) Install(pol policy.Policy, req Request) (string, error) {
 		in.Restart()
 	}
 	return fmt.Sprintf("Installed version %s (was %s). The agent restarts now; the previous version is kept as %s.", req.Version, in.Current, prev), nil
+}
+
+// copyStaged kopiert die vom Agenten abgelegte Datei nach tmp und prüft dabei Größe und Prüfsumme. Sie wird über den geöffneten
+// Dateideskriptor gelesen (keine Lücke zwischen Prüfen und Verwenden).
+func (in *Installer) copyStaged(tmp string, req Request) error {
+	src, err := os.OpenFile(in.staged(), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return fmt.Errorf("the downloaded file is not there: %v", err)
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || !ok || (int(st.Uid) != in.AgentUID && st.Uid != 0) || info.Size() != req.Size {
+		return errors.New("the downloaded file does not look as expected")
+	}
+	dst, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(dst, h), io.LimitReader(src, MaxSize))
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != req.SHA256 {
+		_ = os.Remove(tmp)
+		return errors.New("the checksum of the staged file does not match the offer")
+	}
+	return nil
 }
 
 // Confirm wird vom neuen Agenten aufgerufen, sobald er den Hub erreicht hat: das Update gilt als gelungen.
