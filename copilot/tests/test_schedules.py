@@ -604,3 +604,42 @@ def test_gpt_models_are_only_accepted_for_tasks_when_enabled(store):
     assert client.post("/api/schedules", json={**BODY, "model": "gpt-5.6-luna"}, headers=h).json()["model"] == "gpt-5.6-luna"
     _, client = make_app(store, parse_settings(RAW, frozenset({"testclient"})))
     assert client.post("/api/schedules", json={**BODY, "model": "gpt-5.6-luna"}, headers=h).status_code == 422
+
+
+def test_the_ai_can_plan_a_task_from_the_chat_only_after_confirmation(store):
+    import asyncio
+
+    from app.context_tools import ContextToolbox
+
+    class Fake:
+        def __init__(self):
+            self.made = []
+
+        def listing(self):
+            return "Es gibt keine geplanten Aufgaben."
+
+        def prepare(self, args):
+            return "Geplante Aufgabe: x", "Auftrag:\n" + args["prompt"], lambda: self.made.append(args) or "Angelegt."
+
+    answers = iter(["deny", "allow"])
+    seen = []
+
+    async def ask(label, details, offer_chat):
+        seen.append((label, details, offer_chat))
+        return next(answers)
+
+    async def never(*_):
+        raise AssertionError("falsche Rückfrage")
+
+    fake = Fake()
+    box = ContextToolbox(store, "dora", "Dora", project_id=None, memory_enabled=True, household_write=True, force_confirm=False,
+                         ask=never, record=lambda e: None, next_id=lambda: 1, schedules=fake, ask_schedule=ask)
+    tools = {s.name: s for s in box.specs()}
+    assert {"schedule_create", "schedule_list"} <= set(tools)
+    args = {"name": "x", "prompt": "Prüfe die Sicherung", "freq": "once", "at": "20:00"}
+    assert "abgelehnt" in asyncio.run(tools["schedule_create"].handler(args)) and not fake.made
+    assert asyncio.run(tools["schedule_create"].handler(args)) == "Angelegt." and fake.made
+    assert seen[0][2] is False and "Prüfe die Sicherung" in seen[0][1]  # immer einzeln bestätigen, mit vollem Auftrag
+    plain = ContextToolbox(store, "dora", "Dora", project_id=None, memory_enabled=True, household_write=True, force_confirm=False,
+                           ask=never, record=lambda e: None, next_id=lambda: 1)
+    assert not any(s.name.startswith("schedule_") for s in plain.specs())

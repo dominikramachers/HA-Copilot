@@ -305,8 +305,10 @@ def test_waiting_question_is_announced_when_nobody_watches(store):
 def test_question_stays_quiet_when_chat_is_open_answered_or_switched_off(store):
     _, _, notifier, ha = build(store)
     chat = unread_chat(store)
+    notifier.watched_delay = 0.05
     notifier.presence.seen("adm01", "laptop", chat)
-    assert run(notifier.announce_question(profile(), chat, "Frage", lambda: True)) is False
+    states = iter([True, False])  # beim Hinsehen beantwortet: keine Meldung
+    assert run(notifier.announce_question(profile(), chat, "Frage", lambda: next(states))) is False
     notifier.presence.seen("adm01", "laptop", None)
     assert run(notifier.announce_question(profile(), chat, "Frage", lambda: False)) is False  # schon beantwortet
     notifier.save(profile(), False, [])

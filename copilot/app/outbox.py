@@ -2520,7 +2520,7 @@ class OutboxToolbox:
                         "operations": {"type": "array", "items": {"type": "object", "properties": {"op": {"type": "string"}}, "required": ["op"]}, "description": "Liste der Änderungen, siehe Beschreibung"},
                         "save_as": {"type": "string", "description": "Optional: unter diesem Namen speichern"},
                     }, "required": ["name", "operations"]},
-                    self.file_edit, "execute",
+                    self.file_edit, "execute", rare=True,  # lange Beschreibung, nur beim Ändern gebraucht
                 ),
             ]
         return specs

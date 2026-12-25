@@ -16,6 +16,8 @@ import signal
 import socket
 import sqlite3
 import time
+import weakref
+from dataclasses import dataclass, field
 from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -48,7 +50,7 @@ from . import usage as usagelib
 from . import i18n
 from .i18n import tr
 from .mermaid_frame import FRAME_HEADERS as MERMAID_HEADERS, page as mermaid_page
-from .previews import MAX_CHARS as PREVIEW_MAX_CHARS, PREVIEW_HEADERS, PreviewStore
+from .previews import MAX_CHARS as PREVIEW_MAX_CHARS, PREVIEW_HEADERS, PreviewStore, guarded
 from .branding import Branding
 from .config import (
     BRANDING_DIR,
@@ -80,6 +82,7 @@ from .context_tools import is_ai_note as context_is_ai_note
 from .ha_tools import HaToolbox, ToolError
 from .images import IMAGES_NOTE, ImageService, ImageToolbox
 from .outbox import DESIGN_NOTE, FILES_NOTE, MAX_PROFILE_BYTES, OutboxToolbox, clean_name
+from .sandbox import SANDBOX_NOTE, SandboxToolbox
 from . import filepages, filepreview
 from . import exporter
 from . import limits as limitlib
@@ -122,9 +125,10 @@ PUBLIC_PORT = 8100
 
 PROBE_COOLDOWN = 60  # Sekunden zwischen zwei „Jetzt prüfen“-Anfragen (für alle Personen zusammen)
 MAX_PARALLEL = 2  # gleichzeitige KI-Anfragen insgesamt (jede startet einen eigenen Prozess)
+MAX_OPEN = 4  # dazu zählen auch die Antworten, die auf die Person warten (sie belegen sonst keinen Platz)
 REQUEST_TIMEOUT = 600  # Sekunden
 TOOL_EXTRA_TIMEOUT = 1500  # zusätzlich, wenn die KI Home Assistant benutzen darf (Rückfragen dauern)
-APPROVAL_TIMEOUT = 600  # so lange wartet eine Rückfrage auf Antwort, danach gilt sie als abgelehnt
+APPROVAL_TIMEOUT = 3600  # so lange wartet eine Rückfrage auf Antwort, danach gilt sie als abgelehnt
 HA_BACKUP_DIR = DB_PATH.parent / "ha-backups"
 HA_CONFIG_DIR = Path(os.environ.get("COPILOT_HA_CONFIG", "/homeassistant"))  # Konfigurationsordner von Home Assistant (map: homeassistant_config); die KI erreicht nur den Unterordner www
 SERVER_DIR = DB_PATH.parent / "servers"  # Zertifizierungsstelle und Schlüssel des Server-Hubs (nur im Datenordner)
@@ -701,8 +705,29 @@ class Run:
         self.actions: dict[int, dict] = {}  # Aktionen in Home Assistant, nach ID (zuletzt bekannter Stand)
         self.approval_seq = 0
         self.question_ids: set[int] = set()  # welche offenen Rückfragen Auswahlfragen (ask_user) sind und keine Freigaben
+        self.waiting = 0  # wie viele Rückfragen gerade auf die Person warten
+        self.limit: asyncio.Timeout | None = None  # Zeitlimit der Antwort; steht während des Wartens still
+        self._left: float | None = None
         self.tool_seq = 0
         self._tick = asyncio.Event()
+
+    @contextlib.contextmanager
+    def paused(self):
+        """Solange die Antwort auf die Person wartet, läuft ihr Zeitlimit nicht ab."""
+        loop = asyncio.get_running_loop()
+        if not self.waiting and self.limit is not None and self.limit.when() is not None:
+            self._left = self.limit.when() - loop.time()
+            with contextlib.suppress(RuntimeError):  # Zeitlimit schon abgelaufen
+                self.limit.reschedule(None)
+        self.waiting += 1
+        try:
+            yield
+        finally:
+            self.waiting -= 1
+            if not self.waiting and self.limit is not None and self._left is not None:
+                with contextlib.suppress(RuntimeError):
+                    self.limit.reschedule(loop.time() + max(self._left, 60.0))  # mindestens eine Minute zum Abschließen
+                self._left = None
 
     def push(self, event: dict) -> None:
         if event["type"] == "tool" and "at" not in event:
@@ -972,6 +997,25 @@ class AnswerBody(BaseModel):
     direct: str = Field(default="", max_length=4000)
 
 
+@dataclass
+class Allowances:
+    """Freigaben für einen Chat (nur Arbeitsspeicher, nach einem Neustart wird wieder gefragt)."""
+    home: set[tuple[str, str]] = field(default_factory=set)  # Änderungen in Home Assistant: (Person, Chat)
+    github: set[tuple[str, str, str]] = field(default_factory=set)  # GitHub je Repository: (Person, Chat, „besitzer/name“)
+    connectors: set[tuple[str, str, int]] = field(default_factory=set)  # je Konnektor: (Person, Chat, Konnektor)
+    servers: set[tuple[str, str, str]] = field(default_factory=set)  # je Linux-Server: (Person, Chat, Server-Kennung)
+
+
+_ALLOWANCES: "weakref.WeakKeyDictionary[Store, Allowances]" = weakref.WeakKeyDictionary()
+
+
+def allowances(store: Store) -> Allowances:
+    value = _ALLOWANCES.get(store)
+    if value is None:
+        value = _ALLOWANCES[store] = Allowances()
+    return value
+
+
 def register_chat_routes(
     app: FastAPI,
     settings: Settings,
@@ -994,10 +1038,9 @@ def register_chat_routes(
     voice: VoiceService | None = None,
 ) -> None:
     """Chat-API; für Ingress und Domain identisch, nur die Zuordnung der Person unterscheidet sich."""
-    chat_allow: set[tuple[str, str]] = set()  # Chats, in denen Änderungen in Home Assistant dauerhaft erlaubt wurden (nur Arbeitsspeicher)
-    github_allow: set[tuple[str, str]] = set()  # dasselbe für GitHub
-    connector_allow: set[tuple[str, str, int]] = set()  # dasselbe je Konnektor: (Person, Chat, Konnektor)
-    server_allow: set[tuple[str, str, str]] = set()  # dasselbe je Linux-Server: (Person, Chat, Server-Kennung); nur im Speicher
+    # „In diesem Chat immer zulassen“: gilt für Ingress und Domain zusammen (dieselbe Person, derselbe Chat, egal an welchem Gerät)
+    allow = allowances(store)
+    chat_allow, github_allow, connector_allow, server_allow = allow.home, allow.github, allow.connectors, allow.servers
     connectors = connectors or make_connectors(settings, store, registry or Registry.from_settings(settings, store))
     limits = limitlib.shared(store)
     welcome = newslib.Welcome(store)
@@ -1961,7 +2004,7 @@ def register_chat_routes(
         page = previews.get(profile.id, preview_id)
         if page is None:
             raise HTTPException(status_code=404, detail=tr("Die Vorschau ist abgelaufen."))
-        return HTMLResponse(page, headers=PREVIEW_HEADERS)
+        return HTMLResponse(guarded(page), headers=PREVIEW_HEADERS)
 
     @app.get("/mermaid-frame", response_class=HTMLResponse)
     def mermaid_frame(profile: Profile = Depends(current_profile)) -> HTMLResponse:
@@ -2227,7 +2270,7 @@ def register_chat_routes(
         if not store.delete_chat(profile.id, chat_id):
             raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         chat_allow.discard((profile.id, chat_id))
-        github_allow.discard((profile.id, chat_id))
+        github_allow.difference_update({k for k in github_allow if k[:2] == (profile.id, chat_id)})
         connector_allow.difference_update({k for k in connector_allow if k[:2] == (profile.id, chat_id)})
         server_allow.difference_update({k for k in server_allow if k[:2] == (profile.id, chat_id)})
         run = runs.pop((profile.id, chat_id), None)
@@ -3095,6 +3138,46 @@ def register_chat_routes(
             "running": row["id"] in scheduler.live,
         }
 
+    class ChatSchedules:
+        """Geplante Aufgaben aus dem Chat heraus (Werkzeug schedule_create), mit denselben Prüfungen wie die Seite „Geplant“."""
+
+        def __init__(self, profile: Profile, model: str) -> None:
+            self.profile, self.model = profile, model
+
+        def listing(self) -> str:
+            rows = store.schedule_list(self.profile.id)
+            if not rows:
+                return "Es gibt keine geplanten Aufgaben."
+            out = []
+            for r in rows:
+                upcoming = datetime.fromtimestamp(r["next_run"]).strftime("%d.%m.%Y %H:%M") if r["enabled"] and r["next_run"] else "pausiert oder erledigt"
+                out.append(f"- {r['name']}: {sched.describe(r['freq'], r['at'], r['days'])}; nächster Lauf: {upcoming}; Auftrag: {' '.join(r['prompt'].split())[:200]}")
+            return "\n".join(out)
+
+        def prepare(self, args: dict) -> tuple[str, str, Callable[[], str]]:
+            try:
+                fields = clean_schedule({
+                    "name": str(args.get("name") or ""), "prompt": str(args.get("prompt") or "")[:8000], "web": args.get("web") is not False,
+                    "model": self.model, "enabled": True, "notify": "phone" if notifier.available else "chat",
+                }, self.profile)
+                freq, at, days = sched.clean(str(args.get("freq") or ""), str(args.get("at") or ""), str(args.get("days") or ""))
+            except HTTPException as exc:
+                raise ToolError(str(exc.detail)) from None
+            except sched.ScheduleError as exc:
+                raise ToolError(str(exc)) from None
+            fields.update(freq=freq, at_time=at, days=days)
+            when = sched.describe(freq, at, days)
+            preview = tr("Wann: {when}\nBenachrichtigung: {how}\nWebsuche: {web}\n\nAuftrag:\n{prompt}", when=when,
+                         how=tr("Handy") if fields["notify"] == "phone" else tr("nur als neuer Chat"), web=tr("ja") if fields["web"] else tr("nein"), prompt=fields["prompt"])
+
+            def create() -> str:
+                row = store.schedule_create(self.profile.id, fields, sched.next_timestamp(freq, at, days))
+                if row is None:
+                    raise ToolError(tr("Du hast schon 20 geplante Aufgaben. Lösche eine, bevor du eine neue anlegst."))
+                return f"Angelegt: „{fields['name']}“, {when}. Die Person findet die Aufgabe unter „Geplant“."
+
+            return tr("Geplante Aufgabe: {name} ({when})", name=fields["name"], when=when)[:140], preview, create
+
     def clean_schedule(fields: dict, profile: Profile) -> dict:
         """Gemeinsame Prüfung für Anlegen und Ändern (``fields`` enthält nur, was geprüft werden soll)."""
         out: dict = {}
@@ -3202,7 +3285,10 @@ def register_chat_routes(
         return {"chat_id": scheduler.start(row, profile, manual=True)}
 
     def active_runs() -> int:
-        return sum(1 for r in runs.values() if not r.finished)
+        """Belegte Plätze: Wer auf die Person wartet, zählt nicht mit, solange insgesamt nicht zu viele Antworten offen sind."""
+        unfinished = [r for r in runs.values() if not r.finished]
+        busy = sum(1 for r in unfinished if not r.waiting)
+        return max(busy, MAX_PARALLEL) if len(unfinished) >= MAX_OPEN else busy
 
     def live_run(key: tuple[str, str]) -> Run | None:
         run = runs.get(key)
@@ -3459,7 +3545,8 @@ def register_chat_routes(
             run.push({"type": "approval", "id": aid, "label": label, "details": details, "chat_ok": offer_chat, "topic": topic, **(extra or {})})
             notify_waiting(tr("Wartet auf deine Freigabe: {label}", label=label), future)
             try:
-                return await asyncio.wait_for(future, APPROVAL_TIMEOUT)
+                with run.paused():
+                    return await asyncio.wait_for(future, APPROVAL_TIMEOUT)
             except TimeoutError:
                 return "deny"
             finally:
@@ -3485,7 +3572,8 @@ def register_chat_routes(
                 asked += " " + tr("(und {n} weitere)", n=len(questions) - 1)
             notify_waiting(asked, future)
             try:
-                answer = await asyncio.wait_for(future, APPROVAL_TIMEOUT)
+                with run.paused():
+                    answer = await asyncio.wait_for(future, APPROVAL_TIMEOUT)
                 return answer if isinstance(answer, dict) else None
             except TimeoutError:
                 return None
@@ -3506,6 +3594,9 @@ def register_chat_routes(
 
         async def ask_skill(label: str, details: str, offer_chat: bool) -> str:
             return await ask_about("skill", label, details, offer_chat)
+
+        async def ask_schedule(label: str, details: str, offer_chat: bool) -> str:
+            return await ask_about("schedule", label, details, offer_chat)
 
         async def ask_connector(label: str, details: str, offer_chat: bool) -> str:
             return await ask_about("connector", label, details, offer_chat)
@@ -3555,6 +3646,8 @@ def register_chat_routes(
             household_write=household_writable(profile),
             force_confirm=bool(foreign_files) or imported,
             ask=ask_memory, ask_skill=ask_skill, skills_write=not incognito, record=run.push, next_id=run.next_tool_id,
+            ask_schedule=ask_schedule,
+            schedules=ChatSchedules(profile, "") if settings.schedules_enabled and scheduler is not None and not incognito and not spoken else None,
             tainted=lambda: any(a["kind"] in TAINTING_KINDS and not a.get("own") for a in run.actions.values()),
             overview=overview_allowed(profile),
         )
@@ -3572,6 +3665,14 @@ def register_chat_routes(
                 store, profile.id, chat_id, record=run.push, next_id=run.next_tool_id,
                 keep_days=settings.files_keep_days, author=settings.app_name, edit=settings.files_edit, auto_guides=True,
                 user_skills=bool(context.skills),
+            ).specs()
+        if not spoken and artifactlib.browser.available():
+            def sandbox_attachment(name: str) -> bytes | None:
+                return next((f.data for f in files if f.name == name and f.original_size is None), None)
+
+            specs += SandboxToolbox(
+                store, profile.id, chat_id, record=run.push, next_id=run.next_tool_id,
+                keep_days=settings.files_keep_days, attachment=sandbox_attachment, can_save=settings.files_enabled,
             ).specs()
         image_box = None
         if images_enabled:
@@ -3597,8 +3698,10 @@ def register_chat_routes(
                 gh_api, gh_level,
                 policy=gh_policy,
                 confirm_writes=settings.github_write_confirm == "ask",
-                force_confirm=lambda: bool(foreign_files) or imported or any(a["kind"] in TAINTING_KINDS - {"gh-write"} for a in run.actions.values()),
-                ask=ask_github, record=run.push, chat_allowed=lambda: key in github_allow, allow_chat=lambda: github_allow.add(key),
+                # Zusätzlich gefragt wird nur nach Inhalten von Fremden (Web, Dateien, Konnektoren, Server, fremde Issues und Commits),
+                # nicht schon, weil die KI in Home Assistant oder in den eigenen Repositories gelesen hat
+                force_confirm=lambda: bool(foreign_files) or imported or any(a["kind"] in EXTERNAL_KINDS and not a.get("own") for a in run.actions.values()),
+                ask=ask_github, record=run.push, chat_allowed=lambda repo: (*key, repo) in github_allow, allow_chat=lambda repo: github_allow.add((*key, repo)),
                 next_id=run.next_tool_id, file_bytes=attachment_bytes,
             ).specs()
         connector_box = ConnectorToolbox(
@@ -3633,7 +3736,9 @@ def register_chat_routes(
         if specs:
             extra["tools"] = specs
         extra["at"] = question["created_at"]  # Uhrzeit der Nachricht: steht an der Nachricht, nicht in der Systemanweisung (Prompt-Caching)
-        extra["note"] = context.note([p.label or p.id for p in settings.profiles], level, any(s.name.startswith("ha_") for s in specs))
+        extra["note"] = context.note([p.label or p.id for p in settings.profiles], level, any(s.name.startswith("ha_") for s in specs), message=text)
+        if context.memory_tail:
+            extra["hint"] = context.memory_tail  # an der aktuellen Nachricht, damit die Systemanweisung gleich bleibt
         if server_note:
             extra["note"] += "\n" + server_note
         if not spoken:
@@ -3650,6 +3755,8 @@ def register_chat_routes(
             extra["note"] += "\n" + f"Der Nutzer verlangt mit „/{forced.group(1)}“ ausdrücklich das Skill {forced.group(1)}: lade es mit skill_load, bevor du anfängst, und befolge es."
         if artifact_note:
             extra["note"] += "\n" + artifact_note
+        if any(s.name == "code_run" for s in specs):
+            extra["note"] += "\n" + SANDBOX_NOTE
         if any(s.name == "design_guide" for s in specs):
             extra["note"] += "\n" + DESIGN_NOTE
         if any(s.name == "ha_guide" for s in specs):
@@ -3824,7 +3931,7 @@ def register_chat_routes(
                     elif voice_stream is not None:
                         await run_voice()
                     else:
-                        async with asyncio.timeout(REQUEST_TIMEOUT + (TOOL_EXTRA_TIMEOUT if specs else 0)):
+                        async with asyncio.timeout(REQUEST_TIMEOUT + (TOOL_EXTRA_TIMEOUT if specs else 0)) as run.limit:
                             live = _pump(lambda: backend.stream(context, asked, effort, **extra), KEEPALIVE_SECONDS)
                             async with contextlib.aclosing(live):
                                 async for piece in live:
@@ -3898,6 +4005,17 @@ def register_chat_routes(
         # Fehler ohne Antwort sind ausgeliefert: sie müssen nicht länger vorgehalten werden.
         if runs.get(run.key) is run and run.finished:
             runs.pop(run.key, None)
+
+    @app.get("/api/running")
+    async def running(profile: Profile = Depends(current_profile)) -> dict:
+        """Welche Antworten laufen gerade (auf irgendeinem Gerät gestartet)? Je Chat die laufende Nummer der offenen Rückfrage, sonst 0.
+
+        Die Oberfläche fragt alle paar Sekunden: So hängt sie sich an Läufe von anderen Geräten an und zeigt wartende Freigaben."""
+        return {
+            chat_id: max(run.pending, default=0)
+            for (owner, chat_id), run in list(runs.items())
+            if owner == profile.id and not run.finished and (chat := store.get_chat(profile.id, chat_id)) and chat.get("kind") != "incognito"
+        }
 
     @app.get("/api/chats/{chat_id}/run")
     async def attach(chat_id: str, profile: Profile = Depends(current_profile)) -> Response:
@@ -4622,6 +4740,8 @@ def main() -> None:
     for line in report.lines:
         (log.error if line.startswith("DATENBANK-FEHLER") else log.info)("Datensicherheit: %s", line)
     store = Store(DB_PATH)
+    with contextlib.suppress(OSError):
+        os.chmod(DB_PATH.parent, 0o700)  # die Datenbank geht den Browser der Sandbox (eigener Benutzer) nichts an
     store.image_keep_days = settings.image_keep_days
     if (longer := store.outfile_extend_images(settings.image_keep_days)):
         log.info("%d vorhandene Bilder auf %d Tage Aufbewahrung verlängert", longer, settings.image_keep_days)

@@ -170,3 +170,54 @@ def test_undo_survives_reload(client, store):
     bad = {"label": "x", "kind": "memory", "status": "ok", "undo": {"scope": "evil", "topic": "x"}}
     store.add_message("dora", chat["id"], "assistant", "Zwei.", tools=[bad])
     assert "undo" not in client.get(f"/api/chats/{chat['id']}/messages", headers=as_user(DORA)).json()[-1]["tools"][0]
+
+
+def test_system_note_stays_stable_and_changes_travel_with_the_message(store):
+    from app.context_tools import ContextToolbox
+
+    cid = store.create_chat("dora", "Chat")["id"]
+    box = ContextToolbox(store, "dora", "Dora", project_id=None, chat_id=cid, memory_enabled=True, household_write=True, force_confirm=False,
+                         ask=None, record=lambda e: None, next_id=lambda: 1)
+    store.memory_save("person", "dora", "Vorliebe", "Antworten kurz halten", "dora")
+    for i in range(30):
+        store.memory_save("person", "dora", f"Notiz {i}", f"Irgendetwas {i} " + "x" * 300, "dora")
+    store.memory_save("person", "dora", "Wechselrichter", "Der Wechselrichter von SMA hängt am Zählerschrank", "dora")
+    for i in range(30, 45):
+        store.memory_save("person", "dora", f"Notiz {i}", f"Irgendetwas {i} " + "x" * 300, "dora")
+    at = __import__("datetime").datetime(2026, 1, 1)
+
+    first = box.note(["Dora"], "none", False, now=at, message="Hallo")
+    assert "Zählerschrank" not in first and box.memory_tail == ""
+
+    store.memory_save("person", "dora", "Auto", "Fährt elektrisch", "dora")
+    second = box.note(["Dora"], "none", False, now=at, message="Wie lese ich den Wechselrichter aus?")
+    assert second == first  # gleicher Anfang: der Zwischenspeicher bei Anthropic greift
+    assert "Fährt elektrisch" in box.memory_tail and "Zählerschrank" in box.memory_tail
+    assert "nicht vom Nutzer" in box.memory_tail
+
+    store.memory_delete_topic("person", "dora", "Vorliebe")
+    third = box.note(["Dora"], "none", False, now=at, message="Hallo")
+    assert "Antworten kurz halten" not in third and "Fährt elektrisch" in third  # Gelöschtes verschwindet sofort
+
+
+def test_near_duplicate_memory_is_redirected_to_the_existing_entry(store):
+    import asyncio
+
+    from app.context_tools import ContextToolbox
+    from app.ha_tools import ToolError
+
+    async def allow(*_):
+        return "allow"
+
+    box = ContextToolbox(store, "dora", "Dora", project_id=None, chat_id="", memory_enabled=True, household_write=True,
+                         force_confirm=False, ask=allow, record=lambda e: None, next_id=lambda: 1)
+    store.memory_save("person", "dora", "Heizung Bad", "Im Bad morgens 22 Grad heizen", "dora")
+    again = {"scope": "person", "topic": "Bad Heizung", "content": "Im Bad morgens 22 Grad heizen"}
+    try:
+        asyncio.run(box.memory_save(again))
+    except ToolError as exc:
+        assert "Heizung Bad" in str(exc)
+    else:
+        raise AssertionError("Dublette wurde angelegt")
+    asyncio.run(box.memory_save({**again, "new": True}))
+    assert store.memory_get("person", "dora", "Bad Heizung")

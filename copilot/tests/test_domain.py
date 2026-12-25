@@ -513,3 +513,18 @@ def test_domain_has_no_admin_interface(pub, idp):
     assert login(pub, idp).status_code in (302, 303)
     assert pub.get("/api/admin/users").status_code == 404
     assert "admin" not in pub.get("/api/me").json()
+
+
+def test_removing_the_entra_name_ends_entra_logins_even_after_binding(store):
+    from app.config import Profile
+    from app.identity import AccessDenied, Registry, resolve_entra
+    from app.oidc import EntraIdentity
+
+    who = EntraIdentity("tenant", "oid-1", ("dora@example.org",))
+    assert resolve_entra(Registry((Profile("dora", "Dora", "", "dora@example.org"),)), store, who).id == "dora"
+    try:
+        resolve_entra(Registry((Profile("dora", "Dora", "", ""),)), store, who)
+    except AccessDenied as exc:
+        assert exc.reason.startswith("entra_removed")
+    else:
+        raise AssertionError("Anmeldung trotz entferntem entra_upn")

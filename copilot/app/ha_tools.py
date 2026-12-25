@@ -1280,6 +1280,7 @@ class HaToolbox:
         add("ha_backups", "Die eigenen Sicherungen alter Fassungen ansehen (Dashboards, Automationen, Skripte, Szenen, Ressourcen, Dateien unter www), die vor jedem Überschreiben oder Löschen angelegt wurden. action=list (optional query, limit) oder read (name, offset, length). "
             "Damit stellst du einen früheren Stand wieder her: lesen, dann mit dem passenden Speicher-Werkzeug zurückschreiben.",
             {"action": {"type": "string", "enum": ["list", "read"]}, "name": {"type": "string"}, "query": {"type": "string"}, "limit": {"type": "integer"}, "offset": {"type": "integer"}, "length": {"type": "integer"}}, ["action"], self.backups, "write")
+        rarely([spec for spec in s if spec.name in ("ha_ws", "ha_resources", "ha_backups")])  # selten gebraucht: erst bei Bedarf
         return s
 
 

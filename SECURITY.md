@@ -23,6 +23,10 @@ Es gibt Korrekturen nur für die jeweils neueste Version. Bitte vorher aktualisi
 
 **Nicht geschützt:** Ein Add-on mit Zugriff auf Home Assistant ist so sicher wie die Konfiguration, die du einstellst. Gib die Domain-Seite nur frei, wenn du die Hinweise in [`copilot/DOCS.md`](copilot/DOCS.md) gelesen hast, und vergib Schreibrechte sparsam. Inhalte aus dem Web, von GitHub oder aus Anhängen können versuchen, die KI zu beeinflussen („Prompt Injection“); deshalb fragen Änderungen nach solchen Inhalten immer im Chat nach.
 
+- Browser des Add-ons (Ansehen von Artefakten, Code-Sandbox): eigener Benutzer ohne Rechte, Netzwerk und WebRTC gesperrt, leeres Profil je Lauf, keine Zugangsdaten in der Umgebung. Die Trennung des Benutzers greift nur im Add-on-Image.
+- Konnektoren verbinden sich nur mit der Adresse, die vorher geprüft wurde (Schutz gegen DNS-Umlenkung).
+- HTML-Vorschauen im Chat haben kein Netzwerk; WebRTC wird den Skripten genommen. Das Letzte ist eine Hürde, keine vollständige Sperre.
+
 ## Agenten-Programme signieren (einmalige Einrichtung)
 
 Die Agenten für Linux-Server werden beim Veröffentlichen eines Releases vom Workflow `.github/workflows/release-agent.yml` gebaut und mit einem Ed25519-Schlüssel signiert. Der private Schlüssel liegt nur als GitHub-Secret `AGENT_SIGNING_KEY`, der öffentliche steht in `copilot/agent/update_key.pub` (Base64, 32 Byte). Das Add-on holt beim Bauen die signierten Programme des Releases, prüft sie gegen diesen öffentlichen Schlüssel und liefert sie samt `.sig`-Dateien aus; passt etwas nicht, bleibt es bei den lokal gebauten, unsignierten Programmen (die Seite „Server“ weist darauf hin).

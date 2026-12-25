@@ -72,7 +72,7 @@ def test_github_server_and_image_tools_are_marked():
 
     nothing = MagicMock()
     github = GithubToolbox(nothing, "write", policy=nothing, confirm_writes=True, force_confirm=lambda: False, ask=nothing, record=nothing,
-                           chat_allowed=lambda: False, allow_chat=lambda: None, next_id=lambda: 1)
+                           chat_allowed=lambda repo="": False, allow_chat=lambda repo="": None, next_id=lambda: 1)
     server = ServerToolbox(nothing, nothing, record=nothing, next_id=lambda: 1, ask=nothing)
     reading_only = ServerToolbox(nothing, nothing, record=nothing, next_id=lambda: 1, ask=None)
     images = ImageToolbox(nothing, "p", "c", nothing, record=nothing, next_id=lambda: 1, keep_days=1, limit_month=1, ask=None, tainted=lambda: False)

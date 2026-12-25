@@ -77,4 +77,5 @@ def test_ui_has_quote_bar_picker_and_matching_format():
     for needle in ("function initQuotePicker", "function setQuote", "function withQuote", "function splitQuote", "quote-x", "selectionchange", "...(quote ? { quote } : {})"):
         assert needle in js, needle
     assert re.search(r"const QUOTE_MAX = %d;" % quotes.QUOTE_MAX, js)  # gleiche Grenze wie im Backend
-    assert js.count('setQuote("")') >= 3  # beim Senden und beim Wechsel des Chats wird das Zitat verworfen
+    assert 'setQuote("")' in js  # beim Senden wird das Zitat verworfen
+    assert "setQuote(draft.quote)" in js  # beim Wechsel des Chats bleibt es beim Entwurf dieses Chats

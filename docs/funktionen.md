@@ -6,9 +6,10 @@ Ein Überblick über alles, was HA Copilot kann, mit den Einstellungen, die dazu
 
 ## Chat
 
-- Antworten erscheinen als **Live-Stream** mit Markdown, verschachtelten Stichpunkten, Tabellen und Codeblöcken (kompakt, mit Knöpfen zum Kopieren und Herunterladen, schon während die Antwort läuft). Vollständige HTML-Seiten bekommen eine **Vorschau**, die abgeschottet und ohne Netzwerk läuft.
+- Antworten erscheinen als **Live-Stream** mit Markdown, verschachtelten Stichpunkten, Tabellen und Codeblöcken (kompakt, mit Knöpfen zum Kopieren und Herunterladen, schon während die Antwort läuft). Vollständige HTML-Seiten bekommen eine **Vorschau**, die abgeschottet und ohne Netzwerk läuft. Zum Rechnen und Auswerten führt die KI Code in einer abgeschotteten Sandbox aus. Angefangene Nachrichten bleiben als **Entwurf** bei ihrem Chat (je Gerät).
 - **Antworten laufen auf dem Server weiter.** Du kannst den Chat wechseln, die Seite neu laden oder den Tab schließen; die Antwort wird trotzdem fertig und steht danach als ungelesen in der Liste. Mit „Stopp“ brichst du sie ab (seit 0.70.0 sofort mit „Wird abgebrochen …“; ohne Teilantwort kommt deine Nachricht samt Anhängen zurück ins Eingabefeld).
-- **Aktionen der KI in einer Zeile (wie in Claude):** Über der Antwort steht, was die KI getan hat, als eine ruhige Zeile mit Pfeil („3 Aktionen in Home Assistant, davon 1 Änderung“). Ein Klick klappt jeden einzelnen Schritt auf. Auch **während** der Antwort bleibt die Liste zu: Im Chat siehst du nur die Aktion, die gerade läuft. Schlägt etwas fehl, steht dort in Rot „nicht ausgeführt“.
+- **Aktionen der KI in einer Zeile (wie in Claude):** Über der Antwort steht, was die KI getan hat, als eine ruhige Zeile mit Pfeil („3 Aktionen in Home Assistant, davon 1 Änderung“). Ein Klick klappt jeden einzelnen Schritt auf. Auch **während** der Antwort bleibt die Liste zu: Im Chat siehst du nur die Aktion, die gerade läuft. Schlägt etwas fehl, steht dort in Rot „nicht ausgeführt“. Bildschirmfotos, die die KI zum Prüfen macht, stehen als kleine Miniatur an dieser Zeile und lassen sich anklicken.
+- **Rückfragen auf jedem Gerät:** Wartet ein Chat auf deine Freigabe, zeigt jedes geöffnete Gerät einen Hinweis und springt auf Wunsch dorthin. Die Rückfrage bleibt 60 Minuten offen.
 
 | Aktionen zusammengefasst | Aufgeklappt |
 |---|---|
@@ -132,7 +133,7 @@ Mehr: [Zugriff auf Home Assistant](../copilot/DOCS.md#zugriff-auf-home-assistant
 
 ![Gedächtnis](screenshots/gedaechtnis.png)
 
-Die KI merkt sich dauerhafte Dinge in kurzen Einträgen und entscheidet selbst, wann das sinnvoll ist (Vorlieben, Entscheidungen, laufende Vorhaben; nicht einmalige Aufträge wie „schreib das kürzer“). Was sie gemerkt hat, steht unter der Antwort. Getrennt wird in **Haushalt** (nur Smarthome-Wissen für alle), **Person** (alles andere, nur du) und, in einem Projekt, **Projekt** (nur in Chats dieses Projekts). Jeder Eintrag zeigt seine **Herkunft** (gesagt, von der KI abgeleitet, von dir eingetragen), und unter der Antwort lässt sich eine Änderung mit **Rückgängig** zurücknehmen. Du siehst, ergänzt und löschst Einträge in den **Einstellungen** unter **Gedächtnis**. Alle Personen dürfen den Haushalt ergänzen. Mit `chat.memory_enabled: false` ist die Funktion aus.
+Die KI findet frühere Gespräche selbst wieder und merkt sich dauerhafte Dinge in kurzen Einträgen und entscheidet selbst, wann das sinnvoll ist (Vorlieben, Entscheidungen, laufende Vorhaben; nicht einmalige Aufträge wie „schreib das kürzer“). Was sie gemerkt hat, steht unter der Antwort. Getrennt wird in **Haushalt** (nur Smarthome-Wissen für alle), **Person** (alles andere, nur du) und, in einem Projekt, **Projekt** (nur in Chats dieses Projekts). Jeder Eintrag zeigt seine **Herkunft** (gesagt, von der KI abgeleitet, von dir eingetragen), und unter der Antwort lässt sich eine Änderung mit **Rückgängig** zurücknehmen. Du siehst, ergänzt und löschst Einträge in den **Einstellungen** unter **Gedächtnis**. Alle Personen dürfen den Haushalt ergänzen. **Aufräumen lassen** lässt die KI Doppeltes zusammenfassen. Mit `chat.memory_enabled: false` ist die Funktion aus.
 
 ![Gedächtnis mit Projektbereich und Herkunft](screenshots/gedaechtnis-projekt.png)
 
@@ -175,7 +176,7 @@ Mehr: [Plugins](../copilot/DOCS.md#plugins-ab-0430).
 
 ## GitHub
 
-Sobald du dein GitHub-Konto verbunden hast, arbeitet die KI mit deinen Repositories: lesen, Code durchsuchen, Issues und Pull Requests ansehen, und mit Schreibrecht Dateien einchecken, Zweige und Pull Requests anlegen. Jede Änderung wird im Chat bestätigt; Commits auf den Hauptzweig, Workflow-Dateien und das Mergen immer. Wer nichts verbindet, hat kein GitHub: ein gemeinsames Token des Administrators gibt es nicht mehr.
+Sobald du dein GitHub-Konto verbunden hast, arbeitet die KI mit deinen Repositories: lesen, Code durchsuchen, Issues und Pull Requests ansehen, und mit Schreibrecht Dateien einchecken, Zweige und Pull Requests anlegen. Jede Änderung wird im Chat bestätigt; für Routineschritte auf Nebenzweigen kannst du „Für dieses Repo im Chat immer“ wählen. Commits auf den Hauptzweig, Workflow-Dateien, Löschen und das Mergen fragen immer. Wer nichts verbindet, hat kein GitHub: ein gemeinsames Token des Administrators gibt es nicht mehr.
 
 Einrichtung für dich:
 
@@ -254,7 +255,7 @@ Mehr: [API-Konto und Schlüssel anlegen](bilder-konten.md), [Bilder (Einrichtung
 
 ![Geplante Aufgaben](screenshots/geplant.png)
 
-Unter **Geplant** legst du Aufgaben an, die die KI zu festen Zeiten erledigt (täglich, Montag bis Freitag, wöchentlich, monatlich, einmalig), zum Beispiel einen Morgenüberblick über das Haus. Sie dürfen **nur lesen**: Home Assistant, GitHub und Gedächtnis werden nie verändert. Das Ergebnis steht als ungelesener Chat in der Liste und optional als Meldung in Home Assistant oder aufs Handy (`notify_service` beim Benutzer).
+Unter **Geplant** (oder direkt im Chat: „prüf das heute Abend“, mit Bestätigung) legst du Aufgaben an, die die KI zu festen Zeiten erledigt (täglich, Montag bis Freitag, wöchentlich, monatlich, einmalig), zum Beispiel einen Morgenüberblick über das Haus. Sie dürfen **nur lesen**: Home Assistant, GitHub und Gedächtnis werden nie verändert. Das Ergebnis steht als ungelesener Chat in der Liste und optional als Meldung in Home Assistant oder aufs Handy (`notify_service` beim Benutzer).
 
 Bleibt eine Antwort ungelesen oder wartet eine Rückfrage der KI (Auswahlfrage oder Zulassen/Ablehnen), weil der Chat auf keinem Gerät offen ist, bekommt die Person eine Handy-Benachrichtigung, mit dem Logo aus Enhanced Notify, falls dort eines eingestellt ist (siehe „Benachrichtigung aufs Handy“ in der DOCS). `chat.schedules_enabled: false` schaltet die Seite ab.
 

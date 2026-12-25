@@ -19,6 +19,9 @@ import socket
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
+import httpcore
+import httpx
+
 from .i18n import tr
 
 BLOCKED_NAMES = frozenset({"supervisor", "hassio"})
@@ -98,3 +101,47 @@ def check_url(url: str, *, allow_private: bool = False, resolver: Resolver = soc
 async def acheck_url(url: str, *, allow_private: bool = False, resolver: Resolver = socket.getaddrinfo) -> str:
     """Wie ``check_url``, ohne den Ereignisschleife-Thread zu blockieren (DNS kann dauern)."""
     return await asyncio.to_thread(lambda: check_url(url, allow_private=allow_private, resolver=resolver))
+
+
+class PinnedBackend(httpcore.AsyncNetworkBackend):
+    """Auflösen, prüfen und verbinden in einem Schritt: So kann ein Name nicht zwischen Prüfung und Verbindung auf eine
+    verbotene Adresse umgebogen werden (DNS-Rebinding)."""
+
+    def __init__(self, allow_private: bool, resolver: Resolver = socket.getaddrinfo, inner: httpcore.AsyncNetworkBackend | None = None) -> None:
+        self._allow_private = allow_private
+        self._resolver = resolver
+        self._inner = inner or httpcore.AnyIOBackend()
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):  # type: ignore[override]
+        try:
+            infos = await asyncio.to_thread(self._resolver, host, port, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError):
+            raise httpcore.ConnectError("Der Servername lässt sich nicht auflösen.") from None
+        addresses = list(dict.fromkeys(info[4][0] for info in infos))
+        addresses = [a for a in addresses if not _is_discard(a)] or addresses
+        kinds = {_kind(a) for a in addresses}
+        if not addresses or "never" in kinds or ("private" in kinds and not self._allow_private):
+            raise httpcore.ConnectError("Diese Adresse ist nicht erlaubt.")
+        last: Exception | None = None
+        for address in addresses:
+            try:
+                return await self._inner.connect_tcp(address, port, timeout=timeout, local_address=local_address, socket_options=socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last = exc
+        raise last or httpcore.ConnectError("Verbindung nicht möglich.")
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):  # type: ignore[override]
+        raise httpcore.ConnectError("Nicht erlaubt.")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def pinned_transport(allow_private: bool, resolver: Resolver = socket.getaddrinfo) -> httpx.AsyncHTTPTransport:
+    """HTTP-Transport für Konnektoren, der nur geprüfte Adressen erreicht (ohne Proxy aus der Umgebung)."""
+    transport = httpx.AsyncHTTPTransport()
+    transport._pool = httpcore.AsyncConnectionPool(  # httpx bietet keinen öffentlichen Weg, den Netzwerkteil auszutauschen
+        ssl_context=httpx.create_ssl_context(), network_backend=PinnedBackend(allow_private, resolver),
+        max_connections=10, max_keepalive_connections=5, keepalive_expiry=5.0,
+    )
+    return transport

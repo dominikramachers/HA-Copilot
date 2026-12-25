@@ -2,11 +2,12 @@
 
 Ein vollständiges HTML-Dokument aus einer Antwort wird kurz im Speicher abgelegt (pro Profil begrenzt,
 läuft nach einer Stunde ab) und von einer eigenen Adresse ausgeliefert. Dort gelten strenge Regeln
-(``PREVIEW_HEADERS``): eigene Herkunft ohne Zugriff auf die Chat-Oberfläche, kein Netzwerk, keine
+(``PREVIEW_HEADERS``): eigene Herkunft ohne Zugriff auf die Chat-Oberfläche, kein Laden von außen, keine
 Formulare, keine Navigation. Skripte und Stile im Dokument selbst laufen.
 """
 from __future__ import annotations
 
+import re
 import secrets
 import time
 from collections import OrderedDict
@@ -24,6 +25,23 @@ PREVIEW_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
+
+
+# WebRTC ist kein „Netzwerk“ im Sinne der Content-Security-Policy: Skripte könnten darüber trotzdem Pakete verschicken. Dieses Skript
+# steht vor allem anderen und nimmt der Seite die Schnittstellen weg. Es ist eine Hürde, keine Garantie (ein verschachtelter Rahmen hat
+# wieder eigene Schnittstellen); die eigentliche Grenze bleibt, dass die Vorschau nichts enthält außer dem Dokument selbst.
+_NO_RTC = (
+    "<script>for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCIceTransport','RTCDtlsTransport','RTCIceGatherer','WebTransport'])"
+    "{try{Object.defineProperty(window,k,{value:undefined,configurable:false,writable:false})}catch(e){}}</script>"
+)
+_DOCTYPE = re.compile(r"\A\ufeff?\s*(?:<!--.*?-->\s*)*<!doctype[^>]*>", re.I | re.S)
+
+
+def guarded(html: str) -> str:
+    """Seite mit der Hürde davor; der Doctype bleibt an erster Stelle, damit die Seite nicht anders gesetzt wird."""
+    found = _DOCTYPE.match(html)
+    cut = found.end() if found else 0
+    return html[:cut] + _NO_RTC + html[cut:]
 
 
 class PreviewStore:

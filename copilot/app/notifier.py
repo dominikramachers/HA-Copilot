@@ -6,8 +6,8 @@ einmal. Ist der Chat dann noch ungelesen und niemand sieht ihn an, geht eine Mel
 (Home-Assistant-App, ``notify.mobile_app_*``). Wird der Chat danach irgendwo gelesen, verschwindet die Meldung
 von den Geräten wieder.
 
-Dasselbe gilt für Rückfragen der KI (Auswahlfragen und „Zulassen oder Ablehnen“): Wartet eine Rückfrage und die Person sieht den
-Chat nicht an, geht nach der Schonfrist eine Meldung raus; sie verschwindet, sobald die Rückfrage beantwortet oder abgelaufen ist.
+Ähnlich bei Rückfragen der KI (Auswahlfragen und „Zulassen oder Ablehnen“): Wartet eine Rückfrage, geht nach der Schonfrist eine
+Meldung raus (ist der Chat irgendwo offen, erst nach ``WATCHED_ASK_DELAY``); sie verschwindet, sobald sie beantwortet oder abgelaufen ist.
 
 „Chat offen“ meldet die Oberfläche selbst (``Presence``): sichtbarer Tab mit diesem Chat, alle 20 Sekunden erneuert.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -30,9 +31,11 @@ from .i18n import tr
 log = logging.getLogger("ki.notifier")
 
 NOTIFY_DELAY_SECONDS = 10  # Schonfrist, bevor eine ungelesene Antwort gemeldet wird
+WATCHED_ASK_DELAY = 45  # ist der Chat irgendwo offen und eine Rückfrage bleibt trotzdem unbeantwortet, sitzt wohl niemand davor
 PRESENCE_TTL = 45  # so lange gilt „Chat ist offen“ nach der letzten Meldung der Oberfläche
 EXCERPT = 300  # Länge des Antworttextes in der Meldung (das Telefon kürzt selbst, wenn es nicht passt)
 SERVICE_PREFIX = "notify.mobile_app_"
+_INGRESS_HOST_RE = re.compile(r"^([0-9a-f]{8}|local)-copilot$")  # Rechnername des Add-on-Containers: daraus der Ingress-Pfad
 _SERVICE_RE = re.compile(r"^notify\.mobile_app_[a-z0-9_]{1,80}$")
 ICON_DOMAIN = "enhanced_notify"  # Integration „Enhanced Notify“: ihr Standard-Icon für Push-Meldungen gilt auch hier
 ICON_OPTION = "push_icon"
@@ -88,6 +91,7 @@ class Notifier:
         self.ha = ha
         self.presence = presence
         self.delay = NOTIFY_DELAY_SECONDS if delay is None else delay
+        self.watched_delay: float = WATCHED_ASK_DELAY
         self._sent: dict[tuple[str, str], list[str]] = {}  # (Person, Chat) → Geräte, die gerade eine Meldung zeigen
         self._asked: dict[tuple[str, str], list[str]] = {}  # (Person, Chat) → Geräte, die gerade eine Meldung zu einer Rückfrage zeigen
         self._tasks: set[asyncio.Task] = set()
@@ -226,6 +230,15 @@ class Notifier:
 
     # ------------------------------------------------------------ Senden
 
+    def _link(self, chat_id: str = "") -> str:
+        """Wohin ein Tipp auf die Meldung führt: über die eigene Domain direkt in den Chat, sonst in den Copilot in Home Assistant
+        (dort öffnet die Oberfläche beim Start selbst den Chat, in dem eine Rückfrage wartet)."""
+        base = self.settings.public_base_url
+        if base:
+            return f"{base}/new?chat={chat_id}" if chat_id else base
+        host = _INGRESS_HOST_RE.match(os.environ.get("HOSTNAME", ""))
+        return f"/hassio/ingress/{host.group(1)}_copilot" if host else ""
+
     def spawn(self, profile: Profile, chat_id: str, text: str, title: str = "") -> None:
         """Im Hintergrund: Antwort ist fertig, bei Bedarf melden."""
         task = asyncio.ensure_future(self.announce(profile, chat_id, text, title))
@@ -252,9 +265,8 @@ class Notifier:
         if not devices:
             return False
         data: dict[str, Any] = {"tag": f"copilot-{chat_id}", "group": "copilot"}
-        base = self.settings.public_base_url
-        if base:
-            data.update(url=base, clickAction=base)
+        if link := self._link(chat_id):
+            data.update(url=link, clickAction=link)
         icon = await self.push_icon()
         if icon:
             data["icon_url"] = icon  # dasselbe Logo wie bei Enhanced Notify statt dem von Home Assistant
@@ -296,13 +308,16 @@ class Notifier:
     async def announce_question(self, profile: Profile, chat_id: str, message: str, still_waiting: Callable[[], bool]) -> bool:
         """Meldet eine wartende Rückfrage. Liefert ``True``, wenn eine Meldung rausging.
 
-        Es gelten dieselben Regeln wie bei einer ungelesenen Antwort: nur wenn die Person den Chat auf keinem Gerät ansieht, nach der
-        Schonfrist, und nur wenn die Rückfrage dann noch offen ist (``still_waiting``)."""
-        if not self.available or not self.enabled(profile) or self.presence.watching(profile.id, chat_id):
+        Nur wenn die Rückfrage nach der Schonfrist noch offen ist (``still_waiting``). Ist der Chat irgendwo offen, wartet die Meldung
+        länger (``watched_delay``) statt ganz auszubleiben: Ein offener Tab am Rechner heißt nicht, dass jemand davorsitzt."""
+        if not self.available or not self.enabled(profile):
             return False
+        watched = self.presence.watching(profile.id, chat_id)
         if self.delay > 0:
             await asyncio.sleep(self.delay)
-        if not still_waiting() or self.presence.watching(profile.id, chat_id):
+        if (watched or self.presence.watching(profile.id, chat_id)) and still_waiting():
+            await asyncio.sleep(max(0.0, self.watched_delay - self.delay))
+        if not still_waiting():
             return False
         chat = self.store.get_chat(profile.id, chat_id)
         if not chat:
@@ -311,9 +326,8 @@ class Notifier:
         if not devices:
             return False
         data: dict[str, Any] = {"tag": f"copilot-ask-{chat_id}", "group": "copilot"}
-        base = self.settings.public_base_url
-        if base:
-            data.update(url=base, clickAction=base)
+        if link := self._link(chat_id):
+            data.update(url=link, clickAction=link)
         icon = await self.push_icon()
         if icon:
             data["icon_url"] = icon
@@ -378,9 +392,8 @@ class Notifier:
         if not devices:
             return "nodevice"
         data: dict[str, Any] = {"tag": tag, "group": "copilot"}
-        base = self.settings.public_base_url
-        if base:
-            data.update(url=base, clickAction=base)
+        if link := self._link():
+            data.update(url=link, clickAction=link)
         icon = await self.push_icon()
         if icon:
             data["icon_url"] = icon

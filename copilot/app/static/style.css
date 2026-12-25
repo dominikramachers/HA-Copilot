@@ -1015,6 +1015,8 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 40px; 
 .mem-top .mem-search { flex: 1; min-width: 0; margin: 0; }
 .mem-top .mem-add-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px; }
 .mem-add-btn .icon { width: 16px; height: 16px; stroke-width: 2.4; }
+.mem-top .mem-tidy-btn { flex: none; height: 40px; padding: 0 14px; }
+@media (max-width: 480px) { .mem-top { flex-wrap: wrap; } .mem-top .mem-search { flex-basis: 100%; } }
 .mem-form-box:not(:empty) { margin-bottom: 14px; padding: 4px 0 14px; border-bottom: 1px solid var(--line-2); }
 .mem-form-box .mem-form { padding-top: 0; border-top: 0; }
 .mem-edit-bar { display: flex; justify-content: flex-end; gap: 8px; }
@@ -2010,6 +2012,19 @@ select.art-lib-project { flex: none; width: auto; min-width: 150px; max-width: 4
 @media (prefers-reduced-motion: reduce) { .srv-au-bar.live .srv-au-fill, .srv-au-bar.open .srv-au-fill { animation: none; } .srv-au-fill { transition: none; } .srv-au-bar.open .srv-au-fill { width: 100%; opacity: .5; } }
 .srv-au-all { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line-2); font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .srv-au-all .srv-hint { margin-left: auto; font-weight: 400; }
+
+/* Bildschirmfotos der KI: Miniatur rechts an der Aktionszeile */
+.act-log > summary.has-shot { display: flex; align-items: center; gap: 4px; }
+.act-log > summary.has-shot::after { flex: none; order: 1; }
+.act-head-text { min-width: 0; }
+.act-shots { order: 2; flex: none; display: flex; align-items: center; gap: 6px; margin-left: auto; padding-left: 10px; }
+.act-shot-more { font-size: 12px; color: var(--text-3, var(--text-2)); }
+.act-shot { flex: none; width: 58px; height: 38px; padding: 0; overflow: hidden; display: grid; place-items: center; border-radius: var(--r-1); border: 1px solid var(--line); background: var(--panel-2); cursor: zoom-in; transition: border-color .15s, transform .15s; }
+.act-shot:hover:not(:disabled) { border-color: var(--accent); }
+.act-shot:active:not(:disabled) { transform: scale(.97); }
+.act-shot:disabled { opacity: .55; cursor: default; }
+.act-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+.act-row .act-shot { margin-left: auto; }
 
 /* ---------- Hintergrund-Muster (Einstellungen → Allgemein → Design) ----------
    Ein feines, ruhiges Muster hinter dem Chat. Die Farben kommen ausschließlich aus --accent, --text und --bg, also aus dem aktiven
