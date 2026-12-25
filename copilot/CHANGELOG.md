@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.71.0
 
 Sprechen wird deutlich schneller, und jede Person wählt eine weibliche oder männliche Stimme. Dazu: Bildschirmfotos als Miniatur, Entwürfe je Chat, weniger und geräteübergreifende Freigaben, Code-Sandbox, besseres Gedächtnis, weniger Verbrauch und Sicherheitsfixes.
 
