@@ -1,5 +1,11 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Live-Gespräch: keine Zwischenansage mehr.** „Alles klar, Moment“ vor fast jedem Befehl entfällt: Die Oberfläche bestellt die automatische Ansage von GPT-Live ab (`session.thinking.append` ohne Text), und die Anweisung erlaubt kein „Moment“ mehr. Dauert ein Auftrag länger als 6 Sekunden, sagt die Stimme einmal „Ich bin noch dran.“
+- **Live-Gespräch: Ende abgesichert und im Protokoll.** Bisher beendete nur der Browser die Sitzung bei OpenAI, ohne Bestätigung und ohne Spur im Add-on. Jetzt wartet die Oberfläche auf `session.closed` und meldet das Ende (`POST /api/voice/live/end`); ohne Bestätigung legt das Add-on selbst auf (`POST /v1/live/sessions/{id}/hangup`). Ein Wächter legt auch auf, wenn sich die Oberfläche 35 Sekunden nicht meldet (`/api/voice/live/alive`), und beim Herunterfahren. Das Protokoll nennt Dauer, Grund und, wenn OpenAI sie liefert, die Sprachzeit.
+- **Live-Gespräch endet auch im Hintergrund** (Bildschirm aus, andere App) und beim Abbruch während des Verbindens. Mitgehörtes (Fernseher, Unterhaltung) hält es nicht mehr offen: Maßgeblich sind Antworten und Aufträge.
+
 ## 0.71.0
 
 Sprechen wird deutlich schneller, und jede Person wählt eine weibliche oder männliche Stimme. Dazu: Bildschirmfotos als Miniatur, Entwürfe je Chat, weniger und geräteübergreifende Freigaben, Code-Sandbox, besseres Gedächtnis, weniger Verbrauch und Sicherheitsfixes.
