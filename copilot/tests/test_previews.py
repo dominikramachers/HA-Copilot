@@ -47,3 +47,10 @@ def test_preview_size_limits(client):
         "/api/previews", content=b"{" + b" " * 800_000 + b"}", headers={**as_user(ADM01, True), "Content-Type": "application/json"}
     )
     assert huge.status_code == 413
+
+
+def test_guard_goes_behind_the_doctype_and_stays_fast():
+    for head in ("<!doctype html>", "\ufeff <!-- a -->\n<!-- b --> <!DOCTYPE html>"):
+        assert previews.guarded(head + "<p>x</p>").startswith(head + "<script>")
+    for page in ("<p>ohne</p>", "<!-- offen", "<!doctype html", "<!--" + "--><!--" * 20_000):  # das Letzte brachte ein Suchmuster zum Hängen
+        assert previews.guarded(page).startswith("<script>") and previews.guarded(page).endswith(page)

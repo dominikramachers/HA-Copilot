@@ -7,7 +7,6 @@ Formulare, keine Navigation. Skripte und Stile im Dokument selbst laufen.
 """
 from __future__ import annotations
 
-import re
 import secrets
 import time
 from collections import OrderedDict
@@ -34,13 +33,28 @@ _NO_RTC = (
     "<script>for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCIceTransport','RTCDtlsTransport','RTCIceGatherer','WebTransport'])"
     "{try{Object.defineProperty(window,k,{value:undefined,configurable:false,writable:false})}catch(e){}}</script>"
 )
-_DOCTYPE = re.compile(r"\A\ufeff?\s*(?:<!--.*?-->\s*)*<!doctype[^>]*>", re.I | re.S)
+
+
+def _doctype_end(html: str) -> int:
+    """Ende des Doctypes am Seitenanfang (davor nur Leerraum und Kommentare), sonst 0. Ohne Suchmuster: läuft in einem Durchgang."""
+    pos = 1 if html.startswith("\ufeff") else 0
+    while True:
+        while pos < len(html) and html[pos].isspace():
+            pos += 1
+        if not html.startswith("<!--", pos):
+            break
+        end = html.find("-->", pos + 4)
+        if end < 0:
+            return 0
+        pos = end + 3
+    if html[pos:pos + 9].lower() != "<!doctype":
+        return 0
+    return html.find(">", pos + 9) + 1  # ohne „>“ ist das 0
 
 
 def guarded(html: str) -> str:
     """Seite mit der Hürde davor; der Doctype bleibt an erster Stelle, damit die Seite nicht anders gesetzt wird."""
-    found = _DOCTYPE.match(html)
-    cut = found.end() if found else 0
+    cut = _doctype_end(html)
     return html[:cut] + _NO_RTC + html[cut:]
 
 
