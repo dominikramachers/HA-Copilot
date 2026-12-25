@@ -79,6 +79,7 @@ options:
   voice:
     access_default: "off"
     browser_stt: true
+    live: false
     output: device
     instructions: ""
     chat_days: 30
@@ -163,6 +164,7 @@ schema:
   voice:
     access_default: list(on|off)?
     browser_stt: bool?
+    live: bool?
     output: list(device|service)?
     instructions: str?
     chat_days: int(0,365)?

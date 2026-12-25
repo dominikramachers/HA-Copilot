@@ -235,7 +235,13 @@ def static_items(
             stt = tr("den Browser (kostenlos, über Google oder Apple) oder, falls eingerichtet, Home Assistant")
         else:
             stt = tr("Home Assistant (Sprachassistent)")
-        items.append(_item("voice", "optional", "ok", tr("Sprechen mit der KI"), tr("Mikrofon-Knopf im Chat. Spracherkennung über {stt}.", stt=stt)))
+        text = tr("Mikrofon-Knopf im Chat. Spracherkennung über {stt}.", stt=stt)
+        if settings.voice_live:
+            if settings.voice_openai_key:
+                text += " " + tr("Das Sprachfenster führt ein Live-Gespräch über OpenAI (Kosten je Minute).")
+            else:
+                text += " " + tr("Für das Live-Gespräch (`voice.live`) fehlt ein OpenAI-Schlüssel.")
+        items.append(_item("voice", "optional", "ok", tr("Sprechen mit der KI"), text))
     else:
         items.append(_item(
             "voice", "optional", "off", tr("Sprechen mit der KI"),

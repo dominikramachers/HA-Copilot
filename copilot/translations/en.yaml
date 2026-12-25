@@ -154,6 +154,9 @@ configuration:
       browser_stt:
         name: Use the browser's speech recognition
         description: 'On (default): without an OpenAI key and without speech recognition in Home Assistant, the app uses the free speech recognition built into the browser (Chrome, Edge, Safari; missing in Firefox). The audio then goes to Google or Apple, not to this add-on. Off: talking then only works with an OpenAI key or Home Assistant.'
+      live:
+        name: Live conversation (OpenAI, billed per minute)
+        description: 'Off (default). On: the voice window holds a continuous conversation without waiting, using GPT-Live by OpenAI; Claude still operates the devices with the same restrictions. Needs an OpenAI key. Cost on the API account: about 0.05 US dollars per minute, 0.02 in pauses. While the conversation runs, audio is sent to OpenAI continuously.'
       output:
         name: Voice
         description: device (default) = the device reads the answer aloud. service = Home Assistant's speech output reads it (for example Piper), local and free. Each person picks female or male in the app under Settings → General.

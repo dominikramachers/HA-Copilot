@@ -173,6 +173,7 @@ class Settings:
     voice_openai_api_key: str = field(default="", repr=False)  # eigener OpenAI-Schlüssel nur für die Sprache; leer = openai_api_key
     voice_browser_stt: bool = True  # kostenlose Spracherkennung des Browsers, wenn es keine andere gibt
     voice_output: str = "device"  # Stimme: device = Stimme des Geräts (kostenlos), service = derselbe Dienst wie die Spracherkennung
+    voice_live: bool = False  # Live-Gespräch über GPT-Live (OpenAI, kostet je Minute); braucht voice_openai_key
     voice_instructions: str = ""  # eigene Wünsche an die gesprochenen Antworten, werden an den Hinweis für die KI angehängt
     voice_chat_days: int = 30  # Sprachgespräche außerhalb eines Chats nach so vielen Tagen löschen (0 = behalten)
     voice_model: str = VOICE_MODEL  # fest
@@ -568,7 +569,7 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         raise ConfigError("images.keep_days muss eine Zahl von 1 bis 365 sein (Tage)") from None
     if not 1 <= image_keep_days <= 365:
         raise ConfigError("images.keep_days muss eine Zahl von 1 bis 365 sein (Tage)")
-    voice = _group(raw, "voice", "access_default, browser_stt, output, instructions, chat_days, openai_api_key, openai_key_expires")
+    voice = _group(raw, "voice", "access_default, browser_stt, live, output, instructions, chat_days, openai_api_key, openai_key_expires")
     voice_access_default = str(voice.get("access_default") or "off").strip().lower()
     if voice_access_default not in VOICE_ACCESS_LEVELS:
         raise ConfigError("voice.access_default muss on oder off sein")
@@ -735,6 +736,7 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         server_hub_address=server_hub_address,
         voice_output=voice_output,
         voice_browser_stt=bool(voice.get("browser_stt", True)),
+        voice_live=voice.get("live") is True,
         voice_openai_api_key=str(voice.get("openai_api_key") or "").strip(),
         voice_openai_key_expires=_parse_date(voice.get("openai_key_expires"), "voice.openai_key_expires"),
         voice_chat_days=voice_chat_days,

@@ -1603,7 +1603,7 @@ body.voice-open { overflow: hidden; }
 .voice-status { margin: 0; font-size: 17px; font-weight: 600; min-height: 1.4em; letter-spacing: .01em; }
 .voice[data-state="error"] .voice-status { color: #ff9a8f; font-size: 15px; font-weight: 500; line-height: 1.45; max-width: 30em; }
 .voice-said { margin: 0; max-width: 34em; font-size: 16px; color: #9db4d4; min-height: 1.4em; }
-.voice-answer { margin: 0; max-width: 34em; max-height: 18vh; overflow: auto; font-size: 16px; line-height: 1.45; }
+.voice-answer { margin: 0; max-width: 34em; flex: 0 0 auto; max-height: 18vh; overflow: auto; font-size: 16px; line-height: 1.45; }
 .voice-hint { margin: 0; max-width: 30em; font-size: 13px; color: #6f86a8; }
 .voice-bar { display: flex; gap: 18px; align-items: center; margin-top: 4px; }
 .voice-btn-round { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: rgba(255,255,255,.1); color: #e8f1ff; transition: transform .15s, background .15s; }

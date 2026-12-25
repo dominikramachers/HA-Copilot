@@ -1,6 +1,16 @@
 [
   {
     "de": {
+      "title": "Reden ohne Warten",
+      "text": "Wenn dein Administrator das Live-Gespräch einschaltet, kannst du einfach mit mir reden, ohne Knopf und ohne Pause. Schlösser und Türen bleiben gesperrt."
+    },
+    "en": {
+      "title": "Talk without waiting",
+      "text": "If your administrator switches on the live conversation, you can just talk to me, no button and no pause. Locks and doors stay blocked."
+    }
+  },
+  {
+    "de": {
       "title": "Ich antworte beim Sprechen schneller",
       "text": "Ich bleibe jetzt während eures Gesprächs bereit und kenne den Stand im Haus schon. So kann ich schneller antworten und schalten."
     },

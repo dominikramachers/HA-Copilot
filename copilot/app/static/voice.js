@@ -164,7 +164,16 @@ async function openVoice() {
   $("voice-close").focus();
   startRing();
   prepareVoiceSession(); // die KI schon starten, während die Person spricht
-  voiceLoop(token);
+  beginTalking(token);
+}
+
+// Live-Gespräch (live.js), wenn eingeschaltet; sonst und wenn es nicht zustande kommt: eine Aufnahme je Satz.
+async function beginTalking(token) {
+  voiceInfo = null; // jedes Mal frisch fragen, damit eine neue Einstellung gleich greift
+  const info = await voiceSettings();
+  if (!VOICE.open || token !== VOICE.token) return;
+  if (info.live && window.RTCPeerConnection && await startLive(token)) return;
+  if (VOICE.open && token === VOICE.token) voiceLoop(token);
 }
 
 // Fehler sind hier egal: ohne Vorbereitung startet die Sitzung mit der ersten Nachricht.
@@ -197,6 +206,7 @@ async function missingText() {
 function closeVoice() {
   if (!VOICE.open) return;
   VOICE.token++;
+  stopLive();
   stopCapture();
   stopSpeaking();
   VOICE.open = false;
@@ -234,6 +244,8 @@ function setMuted(on) {
   mute.setAttribute("aria-pressed", on ? "true" : "false");
   mute.setAttribute("aria-label", on ? tr("Mikrofon einschalten") : tr("Mikrofon stummschalten"));
   mute.classList.toggle("off", on);
+  if (liveActive()) { muteLive(on); return; }
+  if (LIVE.connecting) return; // wird beim Verbinden übernommen
   if (on) {
     VOICE.token++;           // laufende Aufnahme verwerfen
     stopCapture();
@@ -241,7 +253,7 @@ function setMuted(on) {
     else if (VOICE.state === "idle") setVoiceState("muted");
   } else if (VOICE.state === "muted") {
     setVoiceState("idle");
-    voiceLoop(++VOICE.token);
+    beginTalking(++VOICE.token);
   }
 }
 
@@ -249,10 +261,11 @@ function setMuted(on) {
 function talkNow() {
   if (!VOICE.open || VOICE.state === "thinking") return;
   if (VOICE.muted) setMuted(false);
+  if (liveActive()) return; // im Live-Gespräch einfach sprechen
   unlockAudio();
   stopSpeaking();
   stopCapture();
-  voiceLoop(++VOICE.token);
+  beginTalking(++VOICE.token);
 }
 
 // ------------------------------------------------------------- Aufnahme
@@ -628,17 +641,11 @@ function unlockAudio() {
 
 const ABBREVIATION = /(?:^|[\s(])(?:\p{L}|\d{1,2}|ca|bzw|usw|etc|vgl|ggf|ggfs|inkl|evtl|Nr|Dr|Std|max|min|sog)\.$/iu;
 
-// Liest die Antwort satzweise vor: Sobald ein ganzer Satz da ist, wird er gesprochen, während der Rest noch geschrieben wird.
-// feed(text) bekommt den bisherigen Antworttext, finish(text) den ganzen; finish gibt true zurück, wenn etwas zu hören war
-// (oder nichts zu sagen war), sonst false (blockiert, Fehler, Zeitüberschreitung).
-function createSpeaker(alive, turn) {
-  let seen = 0, ended = false, aborted = false, heardAny = false, wake = null, queued = 0;
-  const pending = [];
-  const poke = () => { const w = wake; wake = null; if (w) w(); };
-  const push = (text) => { for (const part of speechChunks(text)) { pending.push(part); turn.sentences++; } };
-
+// Schneidet aus dem bisherigen Antworttext die fertigen Sätze heraus und gibt jeden an push weiter.
+function sentenceCutter(push) {
+  let seen = 0;
   // Schneidet aus dem bisherigen Text die fertigen Sätze heraus (Satzende plus Leerraum, oder Zeilenumbruch).
-  const take = (raw, final) => {
+  return (raw, final) => {
     let text = raw;
     if (!final && (text.match(/```/g) || []).length % 2) text = text.slice(0, text.lastIndexOf("```")); // offener Codeblock wird nicht gesprochen
     const fences = [];
@@ -662,6 +669,18 @@ function createSpeaker(alive, turn) {
     }
     seen = Math.max(seen, start);
   };
+}
+
+// Liest die Antwort satzweise vor: Sobald ein ganzer Satz da ist, wird er gesprochen, während der Rest noch geschrieben wird.
+// feed(text) bekommt den bisherigen Antworttext, finish(text) den ganzen; finish gibt true zurück, wenn etwas zu hören war
+// (oder nichts zu sagen war), sonst false (blockiert, Fehler, Zeitüberschreitung).
+function createSpeaker(alive, turn) {
+  let ended = false, aborted = false, heardAny = false, wake = null, queued = 0;
+  const pending = [];
+  const poke = () => { const w = wake; wake = null; if (w) w(); };
+  const push = (text) => { for (const part of speechChunks(text)) { pending.push(part); turn.sentences++; } };
+
+  const take = sentenceCutter(push);
 
   const worker = (async () => {
     const info = await voiceSettings();
@@ -886,7 +905,7 @@ const RING = {
 function startRing() {
   const canvas = $("voice-ring");
   const scale = Math.min(2, window.devicePixelRatio || 1);
-  const size = Math.round(Math.min(window.innerWidth - 24, window.innerHeight * 0.6, 480));
+  const size = Math.round(Math.min(window.innerWidth - 24, window.innerHeight * 0.5, 480)); // darunter muss die Antwort Platz haben
   canvas.width = canvas.height = Math.round(size * scale);
   canvas.style.width = canvas.style.height = `${size}px`;
   RING.w = canvas.width;

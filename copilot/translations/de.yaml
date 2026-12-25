@@ -154,6 +154,9 @@ configuration:
       browser_stt:
         name: Spracherkennung des Browsers nutzen
         description: 'An (Standard): Ohne OpenAI-Schlüssel und ohne Spracherkennung in Home Assistant nutzt die App die kostenlose Spracherkennung des Browsers (Chrome, Edge, Safari; fehlt in Firefox). Der Ton geht dabei an Google bzw. Apple, nicht an dieses Add-on. Aus: dann geht Sprechen nur mit OpenAI-Schlüssel oder Home Assistant.'
+      live:
+        name: Live-Gespräch (OpenAI, kostet je Minute)
+        description: 'Aus (Standard). An: Das Sprachfenster führt ein durchgehendes Gespräch ohne Warten über GPT-Live von OpenAI; Geräte bedient weiterhin Claude mit denselben Sperren. Braucht einen OpenAI-Schlüssel. Kosten beim API-Konto: rund 0,05 US-Dollar je Minute, in Sprechpausen 0,02. Solange das Gespräch läuft, geht der Ton durchgehend an OpenAI.'
       output:
         name: Stimme
         description: device (Standard) = die Antwort liest das Gerät vor. service = die Sprachausgabe von Home Assistant liest vor (zum Beispiel Piper), lokal und kostenlos. Weiblich oder männlich wählt jede Person in der App unter Einstellungen → Allgemein.

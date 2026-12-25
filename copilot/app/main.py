@@ -91,6 +91,7 @@ from .ha_practice import NOTE as HA_PRACTICE_NOTE
 from .taskcheck import TASKS_NOTE, TaskState, TaskToolbox
 from .web_tools import WEB_NOTE, WebToolbox
 from . import voice as voicelib
+from . import live as livelib
 from . import voice_brain
 from .voice import VoiceError, VoiceService
 from .github_accounts import AccountError, GithubAccounts
@@ -311,6 +312,10 @@ DEFAULT_DESIGN = "dots"
 class VoicePrepareBody(BaseModel):
     chat_id: str | None = Field(default=None, max_length=64)
     web: bool | None = None
+
+
+class VoiceLiveBody(BaseModel):
+    sdp: str = Field(min_length=10, max_length=livelib.MAX_SDP)
 
 
 class VoiceGenderBody(BaseModel):
@@ -1037,6 +1042,10 @@ def register_chat_routes(
             raise HTTPException(status_code=403, detail=tr("Sprache ist für dich nicht freigeschaltet."))
         if not voice_limit.allow(profile.id):
             raise HTTPException(status_code=429, detail=tr("Gerade zu viele Anfragen, bitte kurz warten"))
+
+    def live_available() -> bool:
+        return settings.voice_live and bool(settings.voice_openai_key)
+
     def voice_setup(profile: Profile, specs: list, context: ContextToolbox, level: str, instructions: str, personal: str) -> voice_brain.Setup:
         """Vorgaben der Sprachsitzung: kurze Systemanweisung und wenige Werkzeuge (aus denen der Antwort gefiltert)."""
         tools = [s for s in specs if s.name in voice_brain.TOOLS]
@@ -1644,6 +1653,7 @@ def register_chat_routes(
             "name": settings.app_name,
             "language": settings.language,
             "browser": settings.voice_browser_stt,
+            "live": allowed and live_available(),
             "chat_days": settings.voice_chat_days,
         }
 
@@ -1704,6 +1714,21 @@ def register_chat_routes(
         )
         await prepare(profile.id, setup, chat_id)
         return {"ready": True}
+
+    @app.post("/api/voice/live", dependencies=[Depends(write_guard)])
+    async def voice_live(body: VoiceLiveBody, profile: Profile = Depends(current_profile)) -> dict:
+        """Live-Gespräch beginnen: das Verbindungsangebot des Browsers an OpenAI weitergeben. Der Schlüssel bleibt hier."""
+        need_voice(profile)
+        if not live_available():
+            raise HTTPException(status_code=403, detail=tr("Das Live-Gespräch ist nicht eingeschaltet."))
+        config = livelib.session_config(settings.app_name, profile.label, settings.language,
+                                        voice_gender(profile.id), settings.voice_instructions)
+        try:
+            session_id, answer = await livelib.create_session(settings.voice_openai_key, config, body.sdp, voice.transport)
+        except VoiceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        log.info("Sprache: Live-Gespräch begonnen (%s, Stimme %s)", session_id, config["audio"]["output"]["voice"])
+        return {"sdp": answer, "idle": livelib.CLOSE_SECONDS, "max": livelib.MAX_SECONDS}
 
     @app.post("/api/voice/speak", dependencies=[Depends(write_guard)])
     async def voice_speak(body: VoiceTextBody, profile: Profile = Depends(current_profile)) -> Response:

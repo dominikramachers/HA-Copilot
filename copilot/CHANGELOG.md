@@ -4,6 +4,8 @@
 
 Sprechen wird deutlich schneller, und jede Person wählt eine weibliche oder männliche Stimme.
 
+- **Live-Gespräch (neu, `voice.live`, Standard aus).** Durchgehend sprechen über GPT-Live von OpenAI (WebRTC, `gpt-live-1.2`): keine Knöpfe, keine Wartezeit, Dazwischenreden möglich. Aufträge gehen an den schnellen Pfad bzw. an Claude, Rechte und Sperren bleiben. Der Schlüssel bleibt im Add-on (`POST /api/voice/live`), der Datenkanal des Browsers ist auf Ergebnisse, Stumm und Beenden beschränkt. Kostet bei OpenAI je Minute; endet nach 45 Sekunden Ruhe. Noch nicht gegen die echte OpenAI-Schnittstelle geprüft.
+- **Antworttext im Sprachfenster** wird bei niedrigen Fenstern nicht mehr von den Knöpfen verdeckt.
 - **Weibliche oder männliche Stimme.** Neu unter Einstellungen → Allgemein → „Stimme beim Sprechen“ (Standard weiblich, je Person, mit Probesatz). Mit `voice.output: service` kommt die passende Stimme aus der Sprachausgabe von Home Assistant, sonst vom Gerät.
 - **Die Option `voice.openai_voice` entfällt** und OpenAI liest nicht mehr vor (die bisherigen Stimm-Modelle stellt OpenAI ein, und Deutsch klang oft englisch). Eine noch gespeicherte Angabe wird ignoriert.
 - **Neues Erkennungsmodell** `gpt-transcribe` statt `gpt-4o-mini-transcribe`; fällt OpenAI aus, übernimmt Whisper für den Satz.

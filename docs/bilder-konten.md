@@ -45,6 +45,8 @@ Derselbe OpenAI-Zugang kann beim **Sprechen mit der KI** die Erkennung übernehm
 3. Speichere und starte das Add-on neu. Die Zeile „Mit der KI sprechen“ in der **Einrichtungsprüfung** (Einstellungen) nennt danach die Spracherkennung „OpenAI“.
 5. Sprich einen Satz. In einem Protokoll-Eintrag des Add-ons steht je Runde, wie lange Erkennung, KI und Stimme gebraucht haben.
 
+**Live-Gespräch.** Mit demselben Schlüssel kannst du zusätzlich `voice.live` einschalten (Gruppe „Sprechen mit der KI“). Dann redest du durchgehend mit der KI, ohne auf die Aufnahme zu warten. OpenAI berechnet das nach Gesprächsdauer (rund 0,05 US-Dollar je Minute, in Pausen 0,02) und bekommt dabei den Ton, solange das Gespräch läuft. Näheres in der [Dokumentation](../copilot/DOCS.md#sprechen-mit-der-ki-ab-0520).
+
 **Nachträglich eintragen:** Du kannst den Schlüssel auch später ergänzen, wenn Whisper und Piper schon laufen. Nach dem Neustart des Add-ons nimmt das Sprechen automatisch OpenAI zur Erkennung, in Home Assistant musst du nichts umstellen. Möchtest du zu Whisper zurück, lösche den Schlüssel (oder nimm ihn aus der Gruppe „Sprechen mit der KI“; steht derselbe Schlüssel bei `images.openai_api_key`, gilt er auch dort für die Sprache) und starte neu.
 
 Wichtig: Bei OpenAI gehen deine **Aufnahmen** an OpenAI. Wer das nicht möchte, nimmt Whisper lokal. Ein ChatGPT-Plus-Abo bezahlt auch das nicht. Schneller wird vor allem die Erkennung; die Zeit, die die KI zum Antworten braucht, ändert sich dadurch nicht.

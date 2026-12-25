@@ -930,5 +930,10 @@
  "Es ändern sich nur die Zeilenenden.": "Only the line endings change.",
  "Dateien unter /local/ kann jeder ohne Anmeldung abrufen, der Home Assistant erreicht.": "Anyone who can reach Home Assistant can open files under /local/ without signing in.",
  "Dieser Code läuft im Browser der Personen, die ihn laden, mit ihrer Anmeldung bei Home Assistant.": "This code runs in the browser of whoever loads it, with their Home Assistant sign-in.",
- "Unbekannte Stimme": "Unknown voice"
+ "Unbekannte Stimme": "Unknown voice",
+  "Das Live-Gespräch hat eine unlesbare Antwort geliefert.": "The live conversation returned an unreadable answer.",
+  "Das Live-Gespräch ist gerade nicht erreichbar.": "The live conversation is not reachable right now.",
+  "Das Live-Gespräch ist nicht eingeschaltet.": "The live conversation is not switched on.",
+  "Das Sprachfenster führt ein Live-Gespräch über OpenAI (Kosten je Minute).": "The voice window holds a live conversation through OpenAI (billed per minute).",
+  "Für das Live-Gespräch (`voice.live`) fehlt ein OpenAI-Schlüssel.": "The live conversation (`voice.live`) needs an OpenAI key."
 }
