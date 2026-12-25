@@ -9,7 +9,9 @@
 const VOICE = {
   RATE: 16000,
   MAX_SECONDS: 30,
-  END_SILENCE: 1.1,     // so lange Stille nach dem Sprechen beendet die Aufnahme
+  END_SILENCE: 0.8,     // so lange Stille nach dem Sprechen beendet die Aufnahme
+  EARLY_SILENCE: 0.35,  // schon nach dieser Pause geht die Aufnahme zur Erkennung; spricht die Person weiter, wird sie verworfen
+  EARLY_TRIES: 3,       // höchstens so oft je Satz (jeder Versuch ist eine Anfrage an die Erkennung)
   START_WAIT: 12,       // so lange wartet das Fenster auf den Satzanfang, danach „Tippe zum Sprechen“
   MIN_SPEECH: 0.25,
   CHUNK_CHARS: 600,
@@ -161,7 +163,14 @@ async function openVoice() {
   setVoiceState("idle");
   $("voice-close").focus();
   startRing();
+  prepareVoiceSession(); // die KI schon starten, während die Person spricht
   voiceLoop(token);
+}
+
+// Fehler sind hier egal: ohne Vorbereitung startet die Sitzung mit der ersten Nachricht.
+function prepareVoiceSession() {
+  api("api/voice/prepare", { method: "POST", body: JSON.stringify({ chat_id: VOICE.chatId, ...(state.me?.web && !state.web ? { web: false } : {}) }) })
+    .catch(() => {});
 }
 
 // Welche Spracherkennung gilt: "server" (OpenAI oder Home Assistant), "browser" (kostenloser Rückfall) oder "" (keine).
@@ -276,12 +285,12 @@ function stopCapture() {
 }
 
 // Ein Satz: wartet auf den Anfang, nimmt auf, bis eine Pause kommt. Gibt 16-kHz-Samples zurück (null = nichts gesagt / abgebrochen).
-function recordSentence(token) {
+function recordSentence(token, ahead) {
   return new Promise((resolve) => {
     const inRate = VOICE.ctx.sampleRate;
     const chunks = [];
     let heard = false, speech = 0, quiet = 0, waited = 0, floor = 0.01, total = 0;
-    let preroll = [];
+    let preroll = [], sent = false, tries = 0;
     VOICE.proc.onaudioprocess = (event) => {
       if (token !== VOICE.token) { VOICE.proc.onaudioprocess = null; resolve(null); return; }
       const data = new Float32Array(event.inputBuffer.getChannelData(0));
@@ -305,6 +314,12 @@ function recordSentence(token) {
       chunks.push(data);
       total += seconds;
       if (loud) { speech += seconds; quiet = 0; } else quiet += seconds;
+      if (loud && sent) { sent = false; ahead.cancel(); } // es geht weiter: die frühe Erkennung verwerfen
+      if (ahead && !sent && tries < VOICE.EARLY_TRIES && quiet >= VOICE.EARLY_SILENCE && speech >= VOICE.MIN_SPEECH) {
+        sent = true;
+        tries += 1;
+        ahead.start(downsample(chunks, inRate));
+      }
       if (quiet >= VOICE.END_SILENCE || total >= VOICE.MAX_SECONDS) {
         VOICE.proc.onaudioprocess = null;
         resolve(speech >= VOICE.MIN_SPEECH ? downsample(chunks, inRate) : null);
@@ -406,23 +421,34 @@ async function voiceLoop(token) {
   }
 }
 
+function uploadRecording(samples, signal) {
+  return fetch("api/voice/transcribe", {
+    method: "POST", credentials: "same-origin", signal,
+    headers: { "X-Requested-With": "ki-chat", "Content-Type": "audio/wav" },
+    body: toWav(samples),
+  });
+}
+
 // Spracherkennung über das Add-on (OpenAI oder Home Assistant): Aufnahme als WAV hochladen.
 // Gibt {text, command} zurück, "" wenn nichts gesagt wurde, null wenn abgebrochen wurde.
 async function listenServer(token, alive) {
   await startCapture();
   if (!alive()) { stopCapture(); return null; }
   VOICE.meter = true;
-  const samples = await recordSentence(token);
+  // Nur bei der schnellen Erkennung von OpenAI: ein lokales Whisper würde durch verworfene Versuche langsamer.
+  let early = null;
+  const drop = () => { early?.stop.abort(); early = null; };
+  const ahead = (await voiceSettings()).stt === "openai" ? {
+    start: (part) => { const stop = new AbortController(); early = { stop, response: uploadRecording(part, stop.signal).catch(() => null) }; },
+    cancel: drop,
+  } : null;
+  const samples = await recordSentence(token, ahead);
   stopCapture();
-  if (!alive()) return null;
-  if (!samples) return "";
+  if (!alive() || !samples) { drop(); return alive() ? "" : null; }
   setVoiceState("thinking");
   const uploaded = Date.now();
-  const response = await fetch("api/voice/transcribe", {
-    method: "POST", credentials: "same-origin",
-    headers: { "X-Requested-With": "ki-chat", "Content-Type": "audio/wav" },
-    body: toWav(samples),
-  });
+  let response = early ? await early.response : null;
+  if (!response?.ok) response = await uploadRecording(samples);
   if (response.status === 401) { window.location.assign("login"); return null; }
   if (!response.ok) {
     const failure = await voiceError(response);

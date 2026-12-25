@@ -249,8 +249,9 @@ def test_imported_skills_count_as_tainted_in_every_confirmation_rule():
     source = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
     assert {"skill-ext", "file-read", "web", "gh-read", "mcp-read"} <= main.TAINTING_KINDS
     rules = re.findall(r"a\[\"kind\"\] in ([^\n]*) for a in run\.actions", source)
-    rules = [r for r in rules if "TAINTING_KINDS" in r or '"web"' in r]  # die Regeln „Fremdinhalt gelesen“; nicht die Zählung eigener Änderungen
-    assert len(rules) >= 4 and all("TAINTING_KINDS" in r or '"skill-ext"' in r for r in rules)
+    rules = [r for r in rules if "TAINTING_KINDS" in r or "EXTERNAL_KINDS" in r or '"web"' in r]  # die Regeln „Fremdinhalt gelesen“; nicht die Zählung eigener Änderungen
+    assert {"skill-ext", "file-read", "web", "gh-read", "mcp-read"} <= set(main.EXTERNAL_KINDS)
+    assert len(rules) >= 4 and all("TAINTING_KINDS" in r or "EXTERNAL_KINDS" in r or '"skill-ext"' in r for r in rules)
 
 
 def test_list_is_capped_in_the_note():

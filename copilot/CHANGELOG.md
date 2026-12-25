@@ -1,5 +1,15 @@
 # Änderungen
 
+## Unveröffentlicht
+
+Sprechen wird deutlich schneller, und jede Person wählt eine weibliche oder männliche Stimme.
+
+- **Weibliche oder männliche Stimme.** Neu unter Einstellungen → Allgemein → „Stimme beim Sprechen“ (Standard weiblich, je Person, mit Probesatz). Mit `voice.output: service` kommt die passende Stimme aus der Sprachausgabe von Home Assistant, sonst vom Gerät.
+- **Die Option `voice.openai_voice` entfällt** und OpenAI liest nicht mehr vor (die bisherigen Stimm-Modelle stellt OpenAI ein, und Deutsch klang oft englisch). Eine noch gespeicherte Angabe wird ignoriert.
+- **Neues Erkennungsmodell** `gpt-transcribe` statt `gpt-4o-mini-transcribe`; fällt OpenAI aus, übernimmt Whisper für den Satz.
+- **Offene Sprachsitzung.** Gesprochene Nachrichten starten nicht mehr je Satz ein neues Claude-Programm (`voice_brain.py`): Die Sitzung läuft ab dem Öffnen des Sprachfensters (`POST /api/voice/prepare`), trägt den Verlauf selbst, bekommt die Zustände des Zuhauses mit (danach nur Änderungen), hat wenige Werkzeuge, eine kurze Systemanweisung und kein vorgeschaltetes Nachdenken. Zwischen zwei Nachrichten wird nichts gesendet. Schlösser, Türen und Alarm bleiben per Sprache gesperrt.
+- **Kürzere Pause am Satzende** (0,8 statt 1,1 Sekunden); mit OpenAI-Erkennung beginnt diese schon während der Pause.
+
 ## 0.70.9
 
 Das Ansehen von Seiten scheitert seltener an einem trägen Browser-Start.
