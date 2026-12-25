@@ -935,5 +935,14 @@
   "Das Live-Gespräch ist gerade nicht erreichbar.": "The live conversation is not reachable right now.",
   "Das Live-Gespräch ist nicht eingeschaltet.": "The live conversation is not switched on.",
   "Das Sprachfenster führt ein Live-Gespräch über OpenAI (Kosten je Minute).": "The voice window holds a live conversation through OpenAI (billed per minute).",
-  "Für das Live-Gespräch (`voice.live`) fehlt ein OpenAI-Schlüssel.": "The live conversation (`voice.live`) needs an OpenAI key."
+  "Für das Live-Gespräch (`voice.live`) fehlt ein OpenAI-Schlüssel.": "The live conversation (`voice.live`) needs an OpenAI key.",
+  "Code ausführen": "Run code",
+  "Code ausführen: {title}": "Run code: {title}",
+  "Geplante Aufgaben ansehen": "View scheduled tasks",
+  "Geplante Aufgabe: {name} ({when})": "Scheduled task: {name} ({when})",
+  "Wann: {when}\nBenachrichtigung: {how}\nWebsuche: {web}\n\nAuftrag:\n{prompt}": "When: {when}\nNotification: {how}\nWeb search: {web}\n\nTask:\n{prompt}",
+  "Handy": "Phone",
+  "nur als neuer Chat": "new chat only",
+  "ja": "yes",
+  "nein": "no"
 }

@@ -2,7 +2,7 @@
 
 Ein vollständiges HTML-Dokument aus einer Antwort wird kurz im Speicher abgelegt (pro Profil begrenzt,
 läuft nach einer Stunde ab) und von einer eigenen Adresse ausgeliefert. Dort gelten strenge Regeln
-(``PREVIEW_HEADERS``): eigene Herkunft ohne Zugriff auf die Chat-Oberfläche, kein Netzwerk, keine
+(``PREVIEW_HEADERS``): eigene Herkunft ohne Zugriff auf die Chat-Oberfläche, kein Laden von außen, keine
 Formulare, keine Navigation. Skripte und Stile im Dokument selbst laufen.
 """
 from __future__ import annotations
@@ -24,6 +24,38 @@ PREVIEW_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
+
+
+# WebRTC ist kein „Netzwerk“ im Sinne der Content-Security-Policy: Skripte könnten darüber trotzdem Pakete verschicken. Dieses Skript
+# steht vor allem anderen und nimmt der Seite die Schnittstellen weg. Es ist eine Hürde, keine Garantie (ein verschachtelter Rahmen hat
+# wieder eigene Schnittstellen); die eigentliche Grenze bleibt, dass die Vorschau nichts enthält außer dem Dokument selbst.
+_NO_RTC = (
+    "<script>for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCIceTransport','RTCDtlsTransport','RTCIceGatherer','WebTransport'])"
+    "{try{Object.defineProperty(window,k,{value:undefined,configurable:false,writable:false})}catch(e){}}</script>"
+)
+
+
+def _doctype_end(html: str) -> int:
+    """Ende des Doctypes am Seitenanfang (davor nur Leerraum und Kommentare), sonst 0. Ohne Suchmuster: läuft in einem Durchgang."""
+    pos = 1 if html.startswith("\ufeff") else 0
+    while True:
+        while pos < len(html) and html[pos].isspace():
+            pos += 1
+        if not html.startswith("<!--", pos):
+            break
+        end = html.find("-->", pos + 4)
+        if end < 0:
+            return 0
+        pos = end + 3
+    if html[pos:pos + 9].lower() != "<!doctype":
+        return 0
+    return html.find(">", pos + 9) + 1  # ohne „>“ ist das 0
+
+
+def guarded(html: str) -> str:
+    """Seite mit der Hürde davor; der Doctype bleibt an erster Stelle, damit die Seite nicht anders gesetzt wird."""
+    cut = _doctype_end(html)
+    return html[:cut] + _NO_RTC + html[cut:]
 
 
 class PreviewStore:

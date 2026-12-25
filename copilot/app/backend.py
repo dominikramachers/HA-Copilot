@@ -57,7 +57,7 @@ DEFER_NOTE = (
     "dieses mcp__…__. Lade nichts, was die Aufgabe nicht braucht, und sage nie, etwas gehe nicht, ohne vorher danach gesucht zu haben."
 )
 DEFER_GROUPS = {
-    RARE_SERVER: "mcp__kb__… (eigene Werkzeuge für GitHub, Server und Bilder)",
+    RARE_SERVER: "mcp__kb__… (eigene Werkzeuge: GitHub, Server, Bilder, Dateien bearbeiten, Skills speichern, geplante Aufgaben, seltene Home-Assistant-Aufgaben)",
     EXTERN_SERVER: "mcp__ko__… (Werkzeuge der verbundenen Dienste)",
 }
 DEFER_NOTE_WEB = " Auch die Websuche lädst du so (query „select:WebSearch“)."
@@ -799,6 +799,7 @@ class ClaudeSdkBackend:
         style: str | None = None,
         tasks: TaskState | None = None,
         at: object = None,
+        hint: str = "",
         **_: object,
     ) -> AsyncIterator[str]:
         from claude_agent_sdk import (
@@ -812,6 +813,8 @@ class ClaudeSdkBackend:
         )
 
         prompt = build_blocks(history, with_inline_text(message, attachments or []), reserved=len(message), at=at or datetime.now())
+        if hint:
+            prompt.append(hint.strip())  # eigener Block: die Blöcke davor bleiben bei der nächsten Nachricht gleich
         got_delta = False
         new_turn = False
         error_code: str | None = None

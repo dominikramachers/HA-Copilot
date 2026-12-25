@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -146,6 +147,7 @@ type env struct {
 	cancels  atomic.Int32
 	state    string
 	pol      string
+	hub      []byte // was der Hub ausliefert (ohne update_key lädt der Helfer selbst)
 }
 
 func newEnv(t *testing.T) *env {
@@ -163,6 +165,13 @@ func newEnv(t *testing.T) *env {
 		Restart:        func() { e.restarts.Add(1) },
 		Watchdog:       func(time.Duration, string) { e.dogs.Add(1) },
 		CancelWatchdog: func() { e.cancels.Add(1) },
+		Fetch: func(_ context.Context, _, dst string, offer Offer) error {
+			sum := sha256.Sum256(e.hub)
+			if int64(len(e.hub)) != offer.Size || hex.EncodeToString(sum[:]) != offer.SHA256 {
+				return errors.New("the checksum of the downloaded file does not match the offer")
+			}
+			return os.WriteFile(dst, e.hub, 0o700)
+		},
 	}
 	return e
 }
@@ -174,6 +183,7 @@ func (e *env) stage(t *testing.T, version string) Offer {
 	if err := os.WriteFile(StagedPath(e.state), data, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	e.hub = data
 	return offer
 }
 
@@ -287,6 +297,7 @@ func TestInstallRefusals(t *testing.T) {
 	// the file is wrong although the offer is fine: the self test refuses it
 	body := "#!/bin/sh\necho 9.9.9\n" + strings.Repeat("#", 100) + "\n"
 	_ = os.WriteFile(StagedPath(e.state), []byte(body), 0o700)
+	e.hub = []byte(body)
 	sum := sha256.Sum256([]byte(body))
 	liar := Offer{Version: "0.61.0", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
 	if _, err := e.in.Install(manual, Request{Offer: liar}); err == nil || !strings.Contains(err.Error(), "reports version") {
@@ -309,15 +320,20 @@ func TestInstallRefusals(t *testing.T) {
 }
 
 func TestInstallRefusesForeignOrLinkedStagedFile(t *testing.T) {
+	// nur mit update_key kommt die Datei aus dem Verzeichnis des Agenten
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	keyed := policy.Default()
+	keyed.UpdateKey = base64.StdEncoding.EncodeToString(pub)
 	e := newEnv(t)
 	offer := e.stage(t, "0.61.0")
+	offer.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, SigMessage("0.61.0", "amd64", offer.SHA256)))
 	// a symbolic link in place of the staged file
 	real := filepath.Join(t.TempDir(), "other")
 	data, _ := os.ReadFile(StagedPath(e.state))
 	_ = os.WriteFile(real, data, 0o700)
 	_ = os.Remove(StagedPath(e.state))
 	_ = os.Symlink(real, StagedPath(e.state))
-	if _, err := e.in.Install(policy.Default(), Request{Offer: offer}); err == nil {
+	if _, err := e.in.Install(keyed, Request{Offer: offer}); err == nil {
 		t.Error("a symbolic link must be refused")
 	}
 	// a file owned by somebody else
@@ -325,7 +341,7 @@ func TestInstallRefusesForeignOrLinkedStagedFile(t *testing.T) {
 	_ = os.WriteFile(StagedPath(e.state), data, 0o700)
 	e.in.AgentUID = os.Getuid() + 12345
 	if os.Getuid() != 0 { // root owns everything, so this check only applies to normal users
-		if _, err := e.in.Install(policy.Default(), Request{Offer: offer}); err == nil {
+		if _, err := e.in.Install(keyed, Request{Offer: offer}); err == nil {
 			t.Error("a file owned by another user must be refused")
 		}
 	}

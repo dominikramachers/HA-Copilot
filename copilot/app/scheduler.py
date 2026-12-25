@@ -282,7 +282,7 @@ class Scheduler:
         if gh != "none":
             specs += GithubToolbox(
                 self.github_api(profile), "read", policy=self.github_policy(profile), confirm_writes=True, force_confirm=lambda: True,
-                ask=_no_ask, record=run.push, chat_allowed=lambda: False, allow_chat=lambda: None,
+                ask=_no_ask, record=run.push, chat_allowed=lambda repo: False, allow_chat=lambda repo: None,
                 next_id=run.next_tool_id,
             ).specs()
         connector_note = ""

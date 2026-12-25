@@ -197,6 +197,8 @@ def resolve_entra(registry: Registry, store, identity: EntraIdentity) -> Profile
         profile = registry.by_id(bound)
         if profile is None:
             raise AccessDenied("oid_bound_to_removed_profile")
+        if not profile.entra_upn:  # ``entra_upn`` entfernt: die Person soll sich nicht mehr mit Entra anmelden
+            raise AccessDenied(f"entra_removed:{profile.id}")
         return profile
 
     for name in identity.names:

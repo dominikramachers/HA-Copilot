@@ -1251,7 +1251,7 @@ class Store:
             params += [term, term]
         with self._lock:
             chats = self._conn.execute(
-                f"SELECT c.id, c.title, c.updated_at, c.project_id, c.schedule_id, c.archived_at FROM chats c WHERE c.profile_id = ? AND c.kind = '' AND {clauses} "
+                f"SELECT c.id, c.title, c.updated_at, c.project_id, c.schedule_id, c.archived_at, c.imported FROM chats c WHERE c.profile_id = ? AND c.kind = '' AND {clauses} "
                 "ORDER BY c.updated_at DESC, c.created_at DESC LIMIT ?",
                 (*params, max(1, min(limit, 100))),
             ).fetchall()
@@ -1264,7 +1264,7 @@ class Store:
         return [
             {"chat_id": chat["id"], "title": chat["title"], "updated_at": chat["updated_at"],
              "project_id": chat["project_id"], "schedule_id": chat["schedule_id"],
-             "archived": chat["archived_at"] is not None, **_snippet(texts, terms)}
+             "archived": chat["archived_at"] is not None, "imported": bool(chat["imported"]), **_snippet(texts, terms)}
             for chat, texts in found
         ]
 
@@ -1302,16 +1302,28 @@ class Store:
         found = self.search_chats(profile_id, query, limit=100)
         return [h for h in found if h.get("project_id") == project_id and h["chat_id"] != exclude][: max(1, min(limit, 20))]
 
-    def project_chat_read(self, profile_id: str, project_id: str, wanted: str, exclude: str = "") -> dict[str, Any] | None:
-        """Ein Chat des Projekts: ``wanted`` ist die ID (ein eindeutiger Anfang genügt) oder ein Stück des Titels. ``None``, wenn es keinen eindeutigen Treffer gibt."""
+    def has_other_chats(self, profile_id: str, exclude: str = "") -> bool:
+        """Hat die Person weitere Chats mit Nachrichten (ohne Inkognito und Sprachgespräche)?"""
+        _require(profile_id)
+        with self._lock:
+            return self._conn.execute(
+                "SELECT 1 FROM chats c WHERE c.profile_id = ? AND c.kind = '' AND c.id <> ? "
+                "AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.profile_id = c.profile_id) LIMIT 1",
+                (profile_id, exclude),
+            ).fetchone() is not None
+
+    def project_chat_read(self, profile_id: str, project_id: str | None, wanted: str, exclude: str = "") -> dict[str, Any] | None:
+        """Ein Chat des Projekts (``project_id=None``: irgendein Chat der Person): ``wanted`` ist die ID (ein eindeutiger Anfang
+        genügt) oder ein Stück des Titels. ``None``, wenn es keinen eindeutigen Treffer gibt."""
         _require(profile_id)
         key = fold(wanted).strip()
         if not key:
             return None
         with self._lock:
             chats = self._conn.execute(
-                "SELECT id, title, summary, summary_upto, updated_at FROM chats WHERE profile_id = ? AND project_id = ? AND kind = '' AND id <> ?",
-                (profile_id, project_id, exclude),
+                "SELECT id, title, summary, summary_upto, updated_at, imported FROM chats WHERE profile_id = ? AND kind = '' AND id <> ?"
+                + ("" if project_id is None else " AND project_id = ?"),
+                (profile_id, exclude) if project_id is None else (profile_id, exclude, project_id),
             ).fetchall()
         exact = [c for c in chats if c["id"] == wanted.strip() or c["id"].startswith(wanted.strip().lower())] if len(wanted.strip()) >= 4 else []
         hits = exact or [c for c in chats if fold(c["title"]) == key] or [c for c in chats if key in fold(c["title"])]
@@ -1323,6 +1335,7 @@ class Store:
                 "SELECT id, role, content, created_at FROM messages WHERE chat_id = ? AND profile_id = ? ORDER BY id", (chat["id"], profile_id)
             ).fetchall()
         return {"id": chat["id"], "title": chat["title"], "updated_at": chat["updated_at"], "summary": chat["summary"], "summary_upto": chat["summary_upto"],
+                "imported": bool(chat["imported"]),
                 "messages": [dict(r) for r in rows]}
 
     def set_chat_model(self, profile_id: str, chat_id: str, model: str) -> bool:

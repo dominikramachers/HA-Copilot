@@ -111,7 +111,9 @@ trap 'rm -f "$TMP"' EXIT
 say "Downloading the agent from the hub ($HUB) ..."
 # curl recognises the hub by its pinned key (HUB_PIN), so the registration key only leaves this server towards the real hub;
 # the file itself is protected by the checksum in this script as well.
-curl --fail --silent --show-error --insecure --pinnedpubkey "$HUB_PIN" --max-time 180 "https://$HUB/download/copilot-agent-linux-$ARCH?key=$KEY" -o "$TMP" \
+# the address contains the key, so curl reads it from standard input: it does not show up in the process list
+printf 'url = "https://%s/download/copilot-agent-linux-%s?key=%s"\n' "$HUB" "$ARCH" "$KEY" \
+    | curl --fail --silent --show-error --insecure --pinnedpubkey "$HUB_PIN" --max-time 180 --config - -o "$TMP" \
     || die "The hub is not reachable or the key has expired ($HUB). Firewall: this server must be able to reach TCP $HUB."
 ACTUAL=$(sha256sum "$TMP" | cut -d' ' -f1)
 [ "$ACTUAL" = "$EXPECTED" ] || die "The checksum of the downloaded file does not match. Nothing was installed."
@@ -131,7 +133,9 @@ if [ ! -f "$STATE_DIR/agent.crt" ]; then
     ENROLL=("$BIN" enroll --hub "$HUB" --ca-fingerprint "$CA_FINGERPRINT" --state-dir "$STATE_DIR")
     if [ -n "$SERVER_NAME" ]; then ENROLL+=(--name "$SERVER_NAME"); fi
     # the key is passed through the environment so that it does not show up in the process list
-    runuser -u "$USER_NAME" -- env "COPILOT_AGENT_KEY=$KEY" "${ENROLL[@]}" || die "Registering with the hub failed."
+    COPILOT_AGENT_KEY="$KEY" runuser -u "$USER_NAME" -- "${ENROLL[@]}" || die "Registering with the hub failed."
+    # a new registration: the helper remembers the certificate of this hub again when it starts
+    rm -f "$POLICY_DIR/hub-ca"
 else
     say "This server is already registered, registration is skipped."
 fi

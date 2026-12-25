@@ -301,20 +301,7 @@ func (m *Manager) preview(ctx context.Context, a Action) (Msg, Action, error) {
 		if err != nil && out == "" {
 			return Msg{}, a, fmt.Errorf("dry run not possible: %v", err)
 		}
-		text, removed := ParseSimulation(out)
-		if sim[0] == "dnf" {
-			text, removed = ParseDnfSimulation(out)
-		}
-		for _, r := range removed {
-			if isProtectedPackage(r) {
-				a.Class = 3
-				a.Reason = T("pkg.reason.would_remove_protected", "This would also remove {package} (base system or login).", "package", r)
-			}
-		}
-		if len(removed) > 0 && a.Class < 2 {
-			a.Class = 2
-			a.Reason = T("pkg.reason.also_removes", "Additional packages would be removed: {packages}", "packages", strings.Join(removed, ", "))
-		}
+		a, text := ReviewSimulation(a, out)
 		return text, a, nil
 	case ToolFileWrite:
 		return m.previewFileWrite(a)
@@ -323,6 +310,26 @@ func (m *Manager) preview(ctx context.Context, a Action) (Msg, Action, error) {
 		return T("run.preview_read", "Read-only command; according to the classification it changes nothing."), a, nil
 	}
 	return T("run.preview", "The command is run exactly as shown above."), a, nil
+}
+
+// ReviewSimulation wertet den Trockenlauf einer Paketaktion aus: Würde etwas entfernt, steigt die Stufe (bei Grundsystem-Paketen
+// auf 3, also nie). Der Agent nutzt das für die Freigabekarte, der Root-Helfer prüft damit noch einmal selbst.
+func ReviewSimulation(a Action, out string) (Action, Msg) {
+	text, removed := ParseSimulation(out)
+	if argv := SimulationArgv(a); argv[0] == "dnf" {
+		text, removed = ParseDnfSimulation(out)
+	}
+	for _, r := range removed {
+		if isProtectedPackage(r) {
+			a.Class = 3
+			a.Reason = T("pkg.reason.would_remove_protected", "This would also remove {package} (base system or login).", "package", r)
+		}
+	}
+	if len(removed) > 0 && a.Class < 2 {
+		a.Class = 2
+		a.Reason = T("pkg.reason.also_removes", "Additional packages would be removed: {packages}", "packages", strings.Join(removed, ", "))
+	}
+	return a, text
 }
 
 // rootSimulation lässt den Trockenlauf einer Paketaktion vom Root-Helfer ausführen.

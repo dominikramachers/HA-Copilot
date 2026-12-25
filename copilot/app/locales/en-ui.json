@@ -1658,5 +1658,17 @@
   "Gespräch beendet. Tippe zum Sprechen.": "Conversation ended. Tap to speak.",
   "Ich höre dir stattdessen Satz für Satz zu.": "I will listen sentence by sentence instead.",
   "Ich verbinde …": "Connecting …",
-  "Tippe auf „Sprechen“, damit ich zu hören bin.": "Tap “Speak” so you can hear me."
+  "Tippe auf „Sprechen“, damit ich zu hören bin.": "Tap “Speak” so you can hear me.",
+  "Bildschirmfoto ansehen": "View screenshot",
+  "Für dieses Repo im Chat immer": "Always for this repo in this chat",
+  "Weitere Commits auf Nebenzweigen, Pull Requests und Kommentare in diesem Repository in diesem Chat ohne Rückfrage zulassen. Mergen, Hauptzweig, Workflows und Löschen fragen immer.": "Allow further commits to side branches, pull requests and comments in this repository without asking in this chat. Merging, the main branch, workflows and deleting always ask.",
+  "„{0}“ wartet auf deine Antwort.": "“{0}” is waiting for your answer.",
+  "Code ausgeführt": "Ran code",
+  "{0}× Code ausgeführt": "Ran code {0} times",
+  "Aufräumen lassen": "Have it tidied up",
+  "Die KI fasst in einem neuen Chat Doppeltes zusammen und entfernt Veraltetes.": "In a new chat the AI merges duplicates and removes outdated entries.",
+  "Räum mein Gedächtnis auf: Fasse Doppeltes zusammen und entferne Veraltetes oder Erledigtes. Wenn du unsicher bist, frag mich. Sag mir danach kurz, was du geändert hast.": "Tidy up my memory: merge duplicates and remove outdated or finished entries. If you are unsure, ask me. Afterwards, tell me briefly what you changed.",
+  "Soll diese geplante Aufgabe angelegt werden?": "Should this scheduled task be created?",
+  "Aufgabe geplant": "Task scheduled",
+  "{0} Aufgaben geplant": "{0} tasks scheduled"
 }

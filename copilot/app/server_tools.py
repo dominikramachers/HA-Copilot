@@ -245,8 +245,11 @@ class ServerToolbox:
     def __init__(
         self, hub: ServerHub, profile: Profile, *, record: Record, next_id: Callable[[], int], ask: Ask | None = None, scheduled: bool = False,
         chat_allowed: Callable[[str], bool] | None = None, allow_chat: Callable[[str], None] | None = None,
+        force_confirm: Callable[[], bool] | None = None,
     ) -> None:
         self._hub = hub
+        # Hat die KI in dieser Antwort fremde Inhalte gelesen (Web, Konnektor, Datei …), gilt die Chat-Freigabe nicht
+        self._force_confirm = force_confirm
         # „Für diesen Server im Chat immer zulassen“: je Server-Kennung (nie für alle Server zusammen)
         self._chat_allowed = chat_allowed
         self._allow_chat = allow_chat
@@ -349,7 +352,8 @@ class ServerToolbox:
             label = f"{name}: {summary}"
             self._event(tid, label, "waiting", kind="srv-write")
             assert self._ask is not None
-            offer_chat = self._allow_chat is not None and plan["class"] in (1, 2)  # Stufe 3 führt der Agent ohnehin nie aus
+            forced = self._force_confirm is not None and self._force_confirm()
+            offer_chat = self._allow_chat is not None and plan["class"] in (1, 2) and not forced  # Stufe 3 führt der Agent ohnehin nie aus
             if offer_chat and self._chat_allowed is not None and self._chat_allowed(row["id"]):
                 decision, auto = "allow", True  # für genau diesen Server in diesem Chat schon zugelassen
             else:

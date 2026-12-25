@@ -46,10 +46,11 @@ RUN (apt-get update && apt-get install -y --no-install-recommends libcairo2 && r
 RUN (apt-get update && apt-get install -y --no-install-recommends libreoffice-writer libreoffice-impress fonts-crosextra-carlito fonts-dejavu-core && rm -rf /var/lib/apt/lists/*) \
     || echo "Hinweis: LibreOffice nicht installiert, die Vorschau gibt es dann nur fuer PDF und Bilder"
 
-# Browser fuer Bildschirmfotos: die KI sieht damit ihre Seiten und Grafiken (artifact_view) und kann Layoutfehler selbst beheben. Chromium laeuft nur
-# waehrend einer Aufnahme, ohne Netzwerk, und kostet im Image rund 400 MB. Optional: fehlt er, entfaellt nur das Ansehen, alles andere laeuft weiter.
+# Browser fuer Bildschirmfotos und die Code-Sandbox: die KI sieht damit ihre Seiten (artifact_view) und rechnet mit JavaScript (code_run). Chromium laeuft nur
+# waehrend eines Aufrufs, ohne Netzwerk, als eigener Benutzer ohne Rechte, und kostet im Image rund 400 MB. Optional: fehlt er, entfaellt nur das Ansehen, alles andere laeuft weiter.
 RUN (apt-get update && apt-get install -y --no-install-recommends chromium fonts-noto-color-emoji && rm -rf /var/lib/apt/lists/*) \
     || echo "Hinweis: Chromium nicht installiert, die KI kann ihre Seiten dann nicht als Bild ansehen"
+RUN useradd --system --no-create-home --shell /usr/sbin/nologin copilot-browser
 
 COPY --from=agent /out /opt/copilot/agent-bin
 COPY app ./app

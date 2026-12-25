@@ -2,6 +2,8 @@
 from app.previews import PREVIEW_HEADERS, PreviewStore
 from tests.conftest import ADM01, DORA, as_user
 
+from app import previews
+
 PAGE = "<!doctype html><title>Rechner</title><script>document.title='x'</script><p>Hallo</p>"
 
 
@@ -21,7 +23,8 @@ def test_create_and_show_preview_with_strict_headers(client):
     created = client.post("/api/previews", json={"html": PAGE}, headers=as_user(ADM01, True))
     assert created.status_code == 201
     shown = client.get(f"/preview/{created.json()['id']}", headers=as_user(ADM01))
-    assert shown.status_code == 200 and shown.text == PAGE
+    # die Seite kommt unverändert an, nur mit der kleinen WebRTC-Sperre direkt hinter dem Doctype
+    assert shown.status_code == 200 and shown.text == previews.guarded(PAGE) and "RTCPeerConnection" in shown.text
     csp = shown.headers["content-security-policy"]
     assert "sandbox allow-scripts" in csp and "default-src 'none'" in csp
     assert "connect-src" not in csp and "allow-same-origin" not in csp  # kein Netzwerk, keine Herkunft der App
@@ -44,3 +47,10 @@ def test_preview_size_limits(client):
         "/api/previews", content=b"{" + b" " * 800_000 + b"}", headers={**as_user(ADM01, True), "Content-Type": "application/json"}
     )
     assert huge.status_code == 413
+
+
+def test_guard_goes_behind_the_doctype_and_stays_fast():
+    for head in ("<!doctype html>", "\ufeff <!-- a -->\n<!-- b --> <!DOCTYPE html>"):
+        assert previews.guarded(head + "<p>x</p>").startswith(head + "<script>")
+    for page in ("<p>ohne</p>", "<!-- offen", "<!doctype html", "<!--" + "--><!--" * 20_000):  # das Letzte brachte ein Suchmuster zum Hängen
+        assert previews.guarded(page).startswith("<script>") and previews.guarded(page).endswith(page)

@@ -40,7 +40,7 @@ from .ha_tools import ToolError, ToolResult, ToolSpec
 from .i18n import tr
 from .connector_registry import Registry, RegistryError
 from .mcp_client import McpAuthRequired, McpClient, McpError
-from .netguard import UrlRejected, acheck_url
+from .netguard import UrlRejected, acheck_url, pinned_transport
 from .vault import Vault
 
 log = logging.getLogger("copilot.connectors")
@@ -52,7 +52,7 @@ MAX_PRIVATE = 10
 MAX_GLOBAL = 30
 MAX_TOOLS = 1000  # je Konnektor: nur Schutz vor einem fehlerhaften Server, keine Grenze im Alltag (bis 0.59.0: 40)
 MAX_SCHEMA_CHARS = 8000
-MAX_RESULT_CHARS = 40_000
+MAX_RESULT_CHARS = 30_000
 MAX_IMAGES = 4
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_ARGS_CHARS = 100_000
@@ -261,7 +261,7 @@ class ConnectorService:
         self._version = version
         self._pending: dict[str, dict[str, Any]] = {}
         self._locks: dict[tuple[int, str], asyncio.Lock] = {}
-        self._registry = Registry(lambda url: acheck_url(url, resolver=self._resolver), transport=transport)
+        self._registry = Registry(lambda url: acheck_url(url, resolver=self._resolver), transport=transport or pinned_transport(False))
 
     # ------------------------------------------------------------------ Rechte
 
@@ -349,6 +349,10 @@ class ConnectorService:
         return {"kind": "brand", "slug": slug} if slug else {"kind": "", "slug": ""}
 
     # ------------------------------------------------------------------ Anlegen, ändern, löschen
+
+    def _net(self, allow_private: bool) -> httpx.AsyncBaseTransport:
+        """Netzwerkweg eines Konnektors: verbindet nur mit Adressen, die beim Verbindungsaufbau erlaubt sind (Tests setzen einen eigenen)."""
+        return self._transport or pinned_transport(allow_private, self._resolver)
 
     async def _check_url(self, url: str, allow_private: bool) -> str:
         try:
@@ -438,7 +442,7 @@ class ConnectorService:
             if data.get("icon_data"):
                 return icons.from_base64(str(data["icon_data"]))
             if data.get("icon_url"):
-                return await icons.fetch(str(data["icon_url"]), lambda url: acheck_url(url, resolver=self._resolver), self._transport)
+                return await icons.fetch(str(data["icon_url"]), lambda url: acheck_url(url, resolver=self._resolver), self._net(False))
         except icons.IconError as exc:
             if data.get("icon_best_effort"):
                 return None
@@ -553,7 +557,7 @@ class ConnectorService:
 
     def _helper(self, row: dict[str, Any]) -> OAuthHelper:
         allow = self._allow_private(row)
-        return OAuthHelper(lambda url: acheck_url(url, allow_private=allow, resolver=self._resolver), transport=self._transport)
+        return OAuthHelper(lambda url: acheck_url(url, allow_private=allow, resolver=self._resolver), transport=self._net(allow))
 
     async def registry_search(self, profile_id: str, query: str, cursor: str = "") -> dict[str, Any]:
         """Suche im offenen MCP-Register; nur für Personen, die eigene Konnektoren anlegen dürfen."""
@@ -609,7 +613,7 @@ class ConnectorService:
     async def _open(self, row: dict[str, Any], profile_id: str, *, force_refresh: bool = False) -> McpClient:
         url = await self._check_url(row["url"], self._allow_private(row))
         headers = await self._headers(row, profile_id, force_refresh=force_refresh)
-        return McpClient(url, headers, transport=self._transport, version=self._version)
+        return McpClient(url, headers, transport=self._net(self._allow_private(row)), version=self._version)
 
     async def _session(self, row: dict[str, Any], profile_id: str):
         """Eine Sitzung öffnen; bei 401 einmal mit erneuertem Token."""

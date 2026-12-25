@@ -209,6 +209,21 @@ func (s *server) handle(ctx context.Context, c *net.UnixConn) {
 		return
 	}
 	defer s.busy.Unlock()
+	// Paketaktionen: Der Trockenlauf läuft auch hier noch einmal. Aus dem Namen allein ist nicht zu sehen, ob dabei Pakete
+	// entfernt werden, und der Helfer verlässt sich nicht darauf, dass der Agent es geprüft hat.
+	if a.Tool == plan.ToolPackage && a.Args["action"] != "update" {
+		sim := plan.SimulationArgv(a)
+		out, _, err := tools.RunWith(ctx, tools.Opts{Timeout: 120 * time.Second, Env: a.Env}, sim[0], sim[1:]...)
+		if err != nil && out == "" {
+			reply(c, plan.Response{ExitCode: -1, Error: "dry run not possible: " + err.Error()})
+			return
+		}
+		a, _ = plan.ReviewSimulation(a, out)
+		if why := plan.Allowed(s.opt.Policy(), a); why != "" {
+			reply(c, plan.Response{ExitCode: -1, Error: why})
+			return
+		}
+	}
 	note := ""
 	if a.Tool == plan.ToolPackage {
 		s.dropOnce.Do(func() { s.canDrop = CanDropPrivileges() })

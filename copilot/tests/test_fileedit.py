@@ -577,8 +577,9 @@ def test_file_read_makes_later_ha_actions_need_confirmation():
     from app import main
 
     source = inspect.getsource(main)
-    assert "file-read" in main.TAINTING_KINDS
-    assert source.count("TAINTING_KINDS") >= 4  # Konstante plus Home Assistant, Gedächtnis, Bilder und GitHub nutzen sie
+    assert "file-read" in main.TAINTING_KINDS and "file-read" in main.EXTERNAL_KINDS
+    assert source.count("TAINTING_KINDS") >= 3  # Konstante plus Gedächtnis und Bilder
+    assert source.count("EXTERNAL_KINDS") >= 4  # Konstante plus Home Assistant und GitHub
 
 
 def test_legacy_and_image_formats_are_not_editable():

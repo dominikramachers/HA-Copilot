@@ -2,7 +2,7 @@
 
 // Alle Pfade sind relativ, damit die Seite unter dem Ingress-Pfad von Home Assistant funktioniert.
 const $ = (id) => document.getElementById(id);
-const state = { research: false, incognito: false, incognitoId: null, view: "chat", schedules: [], files: [], quote: "", recent: [], chats: [], projects: [], activeId: null, newProject: null, projectId: null, streaming: null, me: null, effort: "medium", heldUnread: null, shownAt: null, model: "", web: true };
+const state = { draftKey: null, research: false, incognito: false, incognitoId: null, view: "chat", schedules: [], files: [], quote: "", recent: [], chats: [], projects: [], activeId: null, newProject: null, projectId: null, streaming: null, me: null, effort: "medium", heldUnread: null, shownAt: null, model: "", web: true };
 const ui = { projectsOpen: true, openProjects: new Set() };
 const SIDE_CHATS = 15; // so viele neueste Chats stehen in der Seitenleiste; alles andere unter „Alle Chats“
 
@@ -605,6 +605,8 @@ function endIncognito() {
   const id = state.incognitoId;
   state.incognitoId = null;
   state.incognito = false;
+  if (state.draftKey === "incognito") { state.draftKey = null; $("input").value = ""; state.files = []; renderTray(); }
+  dropDraft("incognito");
   if (id) api(`api/chats/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
   syncIncognito();
 }
@@ -613,6 +615,7 @@ async function toggleIncognito() {
   if (state.activeId === null) {  // Startbild: Modus an oder aus
     state.incognito = !state.incognito;
     if (state.incognito) state.newProject = null;  // Inkognito gehört in kein Projekt
+    syncDraft();
     setTitle(state.incognito ? tr("Inkognito-Chat") : idleTitle());
     showHello();
     focusInput();
@@ -1028,17 +1031,83 @@ function rememberedActive() {
 // Solange irgendwo eine Antwort entsteht (auch in einem anderen Chat oder auf einem anderen Gerät): alle 3 Sekunden nachsehen.
 // So erscheinen fertige Antworten als ungelesen, und ein offener Chat hängt sich wieder an, falls er den Faden verloren hat.
 let polling = false;
+// Läufe und offene Rückfragen aller Geräte: die Oberfläche hängt sich an, meldet Rückfragen in anderen Chats und öffnet sie beim Zurückkommen.
+let live = {}; // Chat → Nummer der offenen Rückfrage (0 = läuft ohne Rückfrage)
+let liveMarks = "{}";
+const seenAsks = new Set(); // „Chat:Nummer“, die schon offen waren: kein zweites automatisches Öffnen
+
+async function loadRunning() {
+  live = await api("api/running");
+  const marks = JSON.stringify(Object.keys(live).sort().map((id) => [id, live[id]]));
+  const changed = marks !== liveMarks;
+  liveMarks = marks;
+  return changed;
+}
+
+const waitingChats = () => state.chats.filter((c) => live[c.id]);
+
+function showWaiting() {
+  if (state.view === "chat" && state.activeId && live[state.activeId]) seenAsks.add(`${state.activeId}:${live[state.activeId]}`);
+  let box = $("ask-elsewhere");
+  if (!box) {
+    box = node("div", "notices");
+    box.id = "ask-elsewhere";
+    $("dock").prepend(box);
+  }
+  box.replaceChildren(...waitingChats().filter((c) => !(state.view === "chat" && c.id === state.activeId)).slice(0, 3).map((chat) => {
+    const row = node("div", "notice warn");
+    row.append(node("span", "notice-text", tr("„{0}“ wartet auf deine Antwort.", chat.title)));
+    const go = node("button", "notice-btn", tr("Ansehen"));
+    go.type = "button";
+    go.addEventListener("click", () => { selectChat(chat.id).catch(() => {}); });
+    row.append(go);
+    return row;
+  }));
+  box.hidden = box.children.length === 0;
+  syncDock();
+}
+
+// Nach dem Start oder beim Zurückkommen (etwa über die Handy-Meldung): in den Chat mit der neuen Rückfrage springen.
+async function openWaiting(wanted = "") {
+  const chat = state.chats.find((c) => c.id === wanted) || waitingChats().find((c) => !seenAsks.has(`${c.id}:${live[c.id]}`));
+  if (!chat || sheetDone || pop) return false;
+  if (chat.id !== state.activeId || state.view !== "chat") await selectChat(chat.id);
+  return true;
+}
+
+// Start über die Handy-Meldung: ?chat=… öffnet genau diesen Chat, sonst der, in dem gerade eine Rückfrage wartet.
+async function openFromNotification() {
+  const params = new URLSearchParams(location.search);
+  const wanted = params.get("chat") || "";
+  if (wanted) {
+    params.delete("chat");
+    const rest = params.toString();
+    history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
+  }
+  await loadRunning();
+  await openWaiting(wanted);
+}
+
+async function returnToWaiting() {
+  if (document.hidden || !state.me) return;
+  try {
+    if (await loadRunning()) await loadAll();
+    if (!(state.view === "chat" && live[state.activeId])) await openWaiting();
+    showWaiting();
+  } catch { /* nächster Durchlauf */ }
+}
+
 async function pollRunning() {
   if (polling || !state.me || sheetDone || pop) return;
   if (state.view === "schedules" && state.schedules.some((t) => t.running)) loadSchedules().catch(() => {});
-  const before = new Set(state.chats.filter((c) => c.running).map((c) => c.id));
-  const active = state.chats.find((c) => c.id === state.activeId);
-  if (before.size === 0 && !(active && !state.streaming && active.running)) return;
+  if (document.hidden) return;
   polling = true;
   try {
-    await loadAll();
+    const before = new Set(state.chats.filter((c) => c.running).map((c) => c.id));
+    if (await loadRunning() || before.size) await loadAll();
+    showWaiting();
     const now = state.chats.find((c) => c.id === state.activeId);
-    if (!now || state.streaming) return;
+    if (!now || state.streaming || state.view !== "chat") return;
     if (now.running) attachRun(now.id).catch(() => {});
     else if (before.has(now.id)) await reloadActive(now.id); // in der Zwischenzeit fertig geworden
   } catch { /* nächster Durchlauf */ } finally { polling = false; }
@@ -1412,6 +1481,7 @@ async function openProject(id) {
   state.newProject = null;
   state.heldUnread = null;
   state.projectId = id;
+  syncDraft();
   useChatModel(null);
   Object.assign(projectUi, { archived: false, more: false });
   ui.projectsOpen = true;
@@ -2520,6 +2590,13 @@ function memoryPanel(body) {
     addButton.type = "button";
     addButton.append(icon("plus"), node("span", "", tr("Hinzufügen")));
     top.append(search, addButton);
+    if (groups.reduce((n, g) => n + g.entries.length, 0) >= 5) {
+      const tidy = node("button", "pill ghost mem-tidy-btn", tr("Aufräumen lassen"));
+      tidy.type = "button";
+      tidy.title = tr("Die KI fasst in einem neuen Chat Doppeltes zusammen und entfernt Veraltetes.");
+      tidy.addEventListener("click", tidyMemory);
+      top.append(tidy);
+    }
     const formBox = node("div", "mem-form-box");
     const list = node("div", "mem-groups");
 
@@ -2606,6 +2683,19 @@ function memoryPanel(body) {
     body.replaceChildren(top, formBox, list);
   };
   draw();
+}
+
+// Gedächtnis aufräumen lassen: ein neuer Chat mit dem Auftrag. Jede Änderung erscheint dort und lässt sich rückgängig machen.
+function tidyMemory() {
+  closeSheet(null);
+  closeSettingsModal(true);
+  startNew();
+  state.draftKey = "";  // ein angefangener Entwurf für „Neuer Chat“ bleibt gespeichert und wird nicht mitgeschickt
+  state.files = [];
+  setQuote("");
+  renderTray();
+  $("input").value = tr("Räum mein Gedächtnis auf: Fasse Doppeltes zusammen und entferne Veraltetes oder Erledigtes. Wenn du unsicher bist, frag mich. Sag mir danach kurz, was du geändert hast.");
+  sendMessage().catch(() => {});
 }
 
 async function openMemory(projectId = "") {
@@ -5051,7 +5141,7 @@ const ACTION_TEXT = {
 };
 
 // Aktionsarten, die in der Zusammenfassung der Liste eine eigene Angabe haben; alle anderen zählen als „weitere Schritte“.
-const ACTION_KINDS = ["read", "execute", "write", "knowledge", "knowledge-write", "memory", "memory-read", "skill", "skill-ext", "skill-write", "file", "file-edit", "file-read", "image", "web", "gh-read", "gh-write", "mcp-read", "mcp-write", "srv-read", "srv-write"];
+const ACTION_KINDS = ["read", "execute", "write", "knowledge", "knowledge-write", "memory", "memory-read", "skill", "skill-ext", "skill-write", "file", "file-edit", "file-read", "code", "schedule", "image", "web", "gh-read", "gh-write", "mcp-read", "mcp-write", "srv-read", "srv-write"];
 
 // Was in der Schrittzeile steht: Gedächtnis-Änderungen (Hinweis unter der Antwort), Artefakte (Karten), der Modellwechsel und Rückfragen haben ihren eigenen Platz.
 const isStep = (a) => !(a.kind === "memory" && a.status === "ok") && a.kind !== "artifact" && a.kind !== "model" && a.kind !== "question";
@@ -5062,6 +5152,13 @@ function actionsEl(list = [], open = false) {
   box.open = open;
   const head = document.createElement("summary");
   box.append(head, node("ul", "act-list"));
+  const thumbs = new Map(); // behalten, damit Miniaturen bei jeder neuen Aktion nicht neu laden
+  let shots = [];
+  const thumbFor = (file, where) => {
+    const key = `${where}:${file.id}`;
+    if (!thumbs.has(key)) thumbs.set(key, shotThumb(file, () => shots));
+    return thumbs.get(key);
+  };
   box.update = (all) => {
     // Gelungene Gedächtnis-Änderungen zeigt der Hinweis unter der Antwort (memoryNoteEl); hier stehen sie nicht doppelt.
     const items = all.filter(isStep);
@@ -5104,6 +5201,10 @@ function actionsEl(list = [], open = false) {
     if (noted) parts.push(trn(noted, "Im Projektkontext gespeichert", "{0}× im Projektkontext gespeichert"));
     if (made) parts.push(trn(made, "Datei erstellt", "{0} Dateien erstellt"));
     if (edited) parts.push(trn(edited, "Datei bearbeitet", "{0} Dateien bearbeitet"));
+    const coded = items.filter((a) => a.kind === "code").length;
+    if (coded) parts.push(trn(coded, "Code ausgeführt", "{0}× Code ausgeführt"));
+    const planned = items.filter((a) => a.kind === "schedule" && a.status === "ok").length;
+    if (planned) parts.push(trn(planned, "Aufgabe geplant", "{0} Aufgaben geplant"));
     if (pics) parts.push(trn(pics, "Bild erzeugt", "{0} Bilder erzeugt"));
     else if (items.some((a) => a.kind === "image")) parts.push(tr("Bild erzeugen"));
     const tried = items.filter((a) => a.kind === "file").length;
@@ -5122,9 +5223,23 @@ function actionsEl(list = [], open = false) {
     head.textContent = parts.join(" · ");
     if (problems) head.append(parts.length ? " · " : "", node("span", "act-problem", trn(problems, "1 nicht ausgeführt", "{0} nicht ausgeführt"))); // nur dieser Teil ist rot
     box.hidden = items.length === 0;
+    shots = shotsOf(items);
+    head.classList.toggle("has-shot", shots.length > 0);
+    if (shots.length) {
+      const strip = node("span", "act-shots");
+      if (shots.length > 3) strip.append(node("span", "act-shot-more", `+${shots.length - 3}`));
+      strip.append(...shots.slice(-3).map((f) => thumbFor(f, "head")));
+      const text = node("span", "act-head-text");
+      text.append(...head.childNodes);
+      head.append(text, strip);
+    }
     // Aufgeklappte Einzelheiten bleiben beim laufenden Aktualisieren offen (Schritte behalten ihre Reihenfolge)
     const openAt = new Set([...box.lastChild.children].flatMap((li, i) => (li.classList.contains("open") ? [i] : [])));
-    box.lastChild.replaceChildren(...items.map(actionLine));
+    box.lastChild.replaceChildren(...items.map((a) => {
+      const li = actionLine(a);
+      for (const file of shotsOf([a])) li.firstChild.append(thumbFor(file, "row"));
+      return li;
+    }));
     for (const i of openAt) box.lastChild.children[i]?.querySelector(".act-toggle")?.click();
   };
   box.update(list);
@@ -5172,6 +5287,31 @@ function actionLine(a) {
   }
   return li;
 }
+
+// Bildschirmfotos der KI (Seite angesehen): kein großes Bild im Chat, sondern eine Miniatur rechts an der Aktion; Klick vergrößert.
+function shotThumb(file, group) {
+  const button = node("button", "act-shot");
+  button.type = "button";
+  button.disabled = !!file.gone;
+  button.title = file.gone ? tr("{0} (abgelaufen)", file.name) : tr("Bildschirmfoto ansehen");
+  button.setAttribute("aria-label", file.gone ? tr("{0} (abgelaufen)", file.name) : tr("Bildvorschau öffnen: {0}", file.name));
+  if (file.gone) button.append(icon("picture"));
+  else {
+    const pic = document.createElement("img");
+    pic.alt = "";
+    pic.decoding = "async";
+    button.append(pic);
+    imageUrl(file).then((url) => { pic.src = url; }, () => button.replaceChildren(icon("picture")));
+  }
+  button.addEventListener("click", (event) => {
+    event.preventDefault(); // sonst klappt die Schrittzeile mit auf
+    event.stopPropagation();
+    openImageView(group(), file.id, button);
+  });
+  return button;
+}
+
+const shotsOf = (items) => items.filter((a) => a.file && a.file.engine === "screen" && a.status === "ok").map((a) => a.file);
 
 // Dateien, die die KI erzeugt hat (Word, Excel, PDF …): eine Karte je Datei unter der Antwort, Download über den Server.
 const FILE_TYPES = {
@@ -5421,13 +5561,14 @@ function fileCardsEl(actions) {
   box.update = (items) => {
     const files = items.filter((a) => a.file && a.status === "ok").map((a) => a.file);
     const pending = items.filter((a) => a.kind === "image" && (a.status === "running" || a.status === "waiting"));
-    images = files.filter((f) => f.image);
+    images = files.filter((f) => f.image && f.engine !== "screen");
     const cards = images.map((f) => {
       if (!made.has(f.id)) made.set(f.id, imageCard(f, () => images));
       return made.get(f.id);
     });
-    box.hidden = files.length === 0 && pending.length === 0;
-    box.replaceChildren(...cards, ...pending.map(imagePending), ...files.filter((f) => !f.image).map(fileCardWithSave));
+    const others = files.filter((f) => !f.image);
+    box.hidden = cards.length === 0 && others.length === 0 && pending.length === 0;
+    box.replaceChildren(...cards, ...pending.map(imagePending), ...others.map(fileCardWithSave));
   };
   box.update(actions);
   return box;
@@ -6853,7 +6994,7 @@ async function selectChat(id) {
   rememberActive();
   state.newProject = null;
   state.heldUnread = null;
-  setQuote("");
+  syncDraft();
   renderSide();
   closeMenu();
   const chat = state.chats.find((c) => c.id === id);
@@ -6871,6 +7012,7 @@ async function selectChat(id) {
   } catch {
     state.activeId = null;
     rememberActive();
+    syncDraft();
     await loadAll().catch(() => {});
     showHello();
   }
@@ -6886,7 +7028,7 @@ function startNew(projectId = null) {
   rememberActive();
   state.heldUnread = null;
   state.newProject = projectId;
-  setQuote("");
+  syncDraft();
   renderSide();
   closeMenu();
   setTitle(idleTitle());
@@ -6923,6 +7065,7 @@ async function deleteChat(chat) {
     return;
   }
   if (state.activeId === chat.id) startNew();
+  dropDraft(chat.id);
   await loadAll();
 }
 
@@ -7058,6 +7201,73 @@ function releaseRecent() {
   state.recent = [];
 }
 
+// Entwürfe: Text, Anhänge und Zitat gehören zu dem Chat (oder „neuen Chat“, mit oder ohne Projekt), in dem sie entstanden sind.
+// Sie bleiben auf diesem Gerät: Der Text übersteht auch ein Neuladen (localStorage), Anhänge bleiben, solange die Seite offen ist.
+// ``state.draftKey`` sagt, wessen Entwurf gerade im Eingabefeld steht (``null`` = noch keiner).
+const drafts = new Map();
+const DRAFT_LIMIT = 40;
+let draftTimer = 0;
+const draftStore = () => `ki-drafts:${state.me?.id || ""}`;
+
+function draftKeyNow() {
+  if (state.view === "project") return `new:${state.projectId}`;
+  if (state.view !== "chat") return state.draftKey; // andere Ansichten haben kein Eingabefeld
+  if (state.activeId) return state.activeId === state.incognitoId ? "incognito" : state.activeId;
+  if (state.incognito) return "incognito";
+  return state.newProject ? `new:${state.newProject}` : "new";
+}
+
+function stashDraft() {
+  const key = state.draftKey;
+  if (!key) return;
+  const text = $("input").value;
+  if (text.trim() || state.files.length || state.quote) drafts.set(key, { text, files: state.files, quote: state.quote, at: Date.now() });
+  else drafts.delete(key);
+  writeDrafts();
+}
+
+function writeDrafts() {
+  if (!state.me) return;
+  const kept = [...drafts].filter(([key, d]) => key !== "incognito" && (d.text.trim() || d.quote)) // Inkognito hinterlässt nichts
+    .sort((a, b) => b[1].at - a[1].at).slice(0, DRAFT_LIMIT)
+    .map(([key, d]) => [key, { text: d.text, quote: d.quote, at: d.at }]);
+  try {
+    if (kept.length) localStorage.setItem(draftStore(), JSON.stringify(Object.fromEntries(kept)));
+    else localStorage.removeItem(draftStore());
+  } catch { /* voller oder gesperrter Speicher: Entwürfe bleiben bis zum Neuladen */ }
+}
+
+function readDrafts() {
+  try {
+    for (const [key, d] of Object.entries(JSON.parse(localStorage.getItem(draftStore()) || "{}"))) {
+      if (d && typeof d.text === "string") drafts.set(key, { text: d.text, files: [], quote: String(d.quote || ""), at: Number(d.at) || 0 });
+    }
+  } catch { /* unlesbar: ohne alte Entwürfe weiter */ }
+}
+
+// Nach jedem Wechsel des Chats: den alten Entwurf weglegen und den des neuen ins Eingabefeld holen.
+function syncDraft() {
+  const key = draftKeyNow();
+  if (key === state.draftKey) return;
+  stashDraft();
+  state.draftKey = key;
+  const draft = drafts.get(key) || { text: "", files: [], quote: "" };
+  $("input").value = draft.text;
+  state.files = draft.files;
+  setQuote(draft.quote);
+  renderTray();
+  autosize();
+}
+
+function dropDraft(key) {
+  if (drafts.delete(key)) writeDrafts();
+}
+
+function saveDraftSoon() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(stashDraft, 300);
+}
+
 // Dieselben Dateien für die nächste Frage noch einmal anhängen: kommt aus dem Browser-Speicher, nicht vom Server.
 function reattachButton(files) {
   const button = node("button", "reattach");
@@ -7157,12 +7367,25 @@ function autosize() {
   input.style.height = `${Math.min(input.scrollHeight, window.innerHeight * 0.4)}px`;
 }
 
+// Der Server meldet sich spätestens alle 15 Sekunden. Kommt viel länger nichts (Handy war gesperrt, Netz gewechselt), ist die
+// Verbindung tot, auch wenn der Browser es nicht merkt: dann abbrechen und neu anhängen, sonst bleiben Rückfragen unsichtbar.
+const STREAM_SILENCE_MS = 50000;
+
 async function readEvents(response, onEvent) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   for (;;) {
-    const { value, done } = await reader.read();
+    let timer;
+    const silence = new Promise((_, reject) => { timer = setTimeout(() => reject(new TypeError("stream silent")), STREAM_SILENCE_MS); });
+    let result;
+    try {
+      result = await Promise.race([reader.read(), silence]);
+    } catch (err) {
+      reader.cancel().catch(() => {});
+      throw err;
+    } finally { clearTimeout(timer); }
+    const { value, done } = result;
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     let cut;
@@ -7355,6 +7578,7 @@ function recapOf(actions) {
     case "memory": return tr("Gedächtnis aktualisiert");
     case "knowledge-write": return tr("Im Projektkontext gespeichert");
     case "skill-write": return tr("Skill gespeichert");
+    case "schedule": return trn(n, "Aufgabe geplant", "{0} Aufgaben geplant");
     case "web": {
       const web = done.filter((a) => a.kind === "web");
       const searches = web.filter((a) => a.label.startsWith(tr("Websuche"))).length;
@@ -7504,7 +7728,7 @@ function initShortcuts() {
 function syncDock() {
   const dock = $("dock");
   if (!dock) return;
-  dock.hidden = $("limit-notices").hidden && $("dock-asks").childElementCount === 0;
+  dock.hidden = $("limit-notices").hidden && $("dock-asks").childElementCount === 0 && ($("ask-elsewhere")?.hidden ?? true);
 }
 
 function clearAsks(run) {
@@ -7519,7 +7743,7 @@ function approvalCard(chatId, ev) {
   const card = node("div", "ask-card");
   card.setAttribute("role", "group");
   card.setAttribute("aria-label", tr("Rückfrage"));
-  const question = { github: tr("Soll diese Änderung bei GitHub ausgeführt werden?"), memory: tr("Soll die KI das im Gedächtnis ändern?"), connector: tr("Soll diese Änderung über den Konnektor ausgeführt werden?"), image: tr("Soll dieses Bild erzeugt werden?"), research: tr("Soll die Recherche gestartet werden?"), tokens: tr("Soll die Antwort trotz erreichtem Monatslimit erzeugt werden?"), skill: tr("Soll dieses Skill gespeichert werden?"), server: tr("Soll diese Änderung auf dem Server ausgeführt werden?") }[ev.topic] || tr("Soll diese Änderung in Home Assistant ausgeführt werden?");
+  const question = { github: tr("Soll diese Änderung bei GitHub ausgeführt werden?"), memory: tr("Soll die KI das im Gedächtnis ändern?"), connector: tr("Soll diese Änderung über den Konnektor ausgeführt werden?"), image: tr("Soll dieses Bild erzeugt werden?"), research: tr("Soll die Recherche gestartet werden?"), tokens: tr("Soll die Antwort trotz erreichtem Monatslimit erzeugt werden?"), skill: tr("Soll dieses Skill gespeichert werden?"), schedule: tr("Soll diese geplante Aufgabe angelegt werden?"), server: tr("Soll diese Änderung auf dem Server ausgeführt werden?") }[ev.topic] || tr("Soll diese Änderung in Home Assistant ausgeführt werden?");
   card.append(node("div", "ask-title", question), node("div", "ask-what", ev.label));
   if (ev.topic === "server" && ev.risk) {
     // Risikostufe, vom Agenten auf dem Server berechnet (nicht von der KI)
@@ -7529,7 +7753,7 @@ function approvalCard(chatId, ev) {
   if (ev.details) {
     const more = document.createElement("details");
     more.className = "ask-details";
-    more.open = ev.topic === "research" || ev.topic === "skill" || ev.topic === "server"; // Deep Research: Zeit und Kosten; Skill: die Vorschau der Anleitung; Server: der genaue Befehl soll man vor dem Zulassen sehen
+    more.open = ["research", "skill", "schedule", "server"].includes(ev.topic); // Deep Research: Zeit und Kosten; Skill und Aufgabe: die Vorschau; Server: der genaue Befehl soll man vor dem Zulassen sehen
     more.append(node("summary", "", tr("Einzelheiten")), node("pre", "", ev.details));
     card.append(more);
   }
@@ -7551,8 +7775,10 @@ function approvalCard(chatId, ev) {
   row.append(mk(tr("Zulassen"), "primary", "allow"), mk(tr("Ablehnen"), "ghost", "deny"));
   if (ev.chat_ok) {
     // Server: gilt nur für genau diesen Server, deshalb mit Namen und kurz
-    const label = ev.topic === "server" && ev.server ? tr("Für {0} im Chat immer", ev.server.length > 24 ? `${ev.server.slice(0, 23)}…` : ev.server) : tr("In diesem Chat immer zulassen");
+    const label = ev.topic === "server" && ev.server ? tr("Für {0} im Chat immer", ev.server.length > 24 ? `${ev.server.slice(0, 23)}…` : ev.server)
+      : ev.topic === "github" ? tr("Für dieses Repo im Chat immer") : tr("In diesem Chat immer zulassen");
     const b = mk(label, "ghost", "allow_chat");
+    if (ev.topic === "github") b.title = tr("Weitere Commits auf Nebenzweigen, Pull Requests und Kommentare in diesem Repository in diesem Chat ohne Rückfrage zulassen. Mergen, Hauptzweig, Workflows und Löschen fragen immer.");
     if (ev.topic === "server" && ev.server) b.title = tr("Alle weiteren Änderungen auf {0} in diesem Chat ohne Rückfrage zulassen. Andere Server fragen weiter nach.", ev.server);
     row.append(b);
   }
@@ -7987,7 +8213,7 @@ async function attachRun(chatId, attempts = 0) {
       headers: { "X-Requested-With": "ki-chat" },
     });
   } catch {
-    closeRun(run);
+    closeRun(run); // pollRunning versucht es wieder
     return;
   }
   if (response.status === 401) { window.location.assign("login"); return; }
@@ -8137,6 +8363,8 @@ async function sendMessage(edit = null, spoken = null) {
       if (chat.kind === "incognito") state.incognitoId = chat.id;
       state.activeId = chat.id;
       rememberActive();
+      if (state.draftKey) dropDraft(state.draftKey);
+      state.draftKey = draftKeyNow();
       await loadAll();
       $("thread").replaceChildren();
     } catch {
@@ -8163,7 +8391,7 @@ async function sendMessage(edit = null, spoken = null) {
   followReset();
   scrollDown(true);
 
-  if (!edit && !spoken) { input.value = ""; autosize(); }
+  if (!edit && !spoken) { input.value = ""; autosize(); stashDraft(); }
   const run = openRun(chatId);
   if (spoken?.onText) run.onText = spoken.onText; // Sprachgespräch: der Text geht schon beim Eintreffen zum Vorlesen
   addBusy(run, bubble);
@@ -8568,6 +8796,7 @@ async function submitComposer() {
   renderTray();
   input.value = text;
   autosize();
+  stashDraft();
   return sendMessage();
 }
 
@@ -10900,7 +11129,8 @@ async function init() {
     event.preventDefault();
     submitComposer().catch(() => {});
   });
-  $("input").addEventListener("input", (event) => { listIndentOnType($("input"), event); autosize(); });
+  $("input").addEventListener("input", (event) => { listIndentOnType($("input"), event); autosize(); saveDraftSoon(); });
+  window.addEventListener("pagehide", stashDraft);
   $("input").addEventListener("keydown", (event) => {
     if (event.isComposing) return;
     const touch = window.matchMedia("(pointer: coarse)").matches;
@@ -10948,6 +11178,8 @@ async function init() {
     if (state.me.app_name) document.title = state.me.app_name;
     setTitle(idleTitle());
     showHello();
+    readDrafts();
+    syncDraft();
     await loadAll();
     document.addEventListener("visibilitychange", refreshWhenSeen);
     window.addEventListener("focus", refreshWhenSeen);
@@ -10966,6 +11198,8 @@ async function init() {
     else if (view === "allchats") await openAllChats(["shared", "archived"].includes(detail) ? detail : "active");
     else if (view === "project" && projectOf(detail)) await openProject(detail);
     else if (again && state.chats.some((c) => c.id === again)) await selectChat(again);
+    openFromNotification().then(showWaiting).catch(() => {});
+    document.addEventListener("visibilitychange", () => { returnToWaiting().catch(() => {}); });
     openSharedFromAddress().catch(() => {});
     showWelcome().catch(() => {});
   } catch {

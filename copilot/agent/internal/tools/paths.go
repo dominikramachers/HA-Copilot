@@ -10,7 +10,7 @@ import (
 )
 
 // sensitivePat erkennt Pfade, die vertrauliche Inhalte vermuten lassen (Schlüssel, Kennwörter, Token, Geheimnisse).
-var sensitivePat = regexp.MustCompile(`(?i)(/etc/shadow|/etc/gshadow|/etc/sudoers|/\.ssh/|/\.gnupg|/etc/ssl/private|\.pem$|\.key$|\.env$|id_rsa|id_ed25519|/proc/[0-9]+/environ|^/root(/|$)|\.kdbx|secret|credential|token|/etc/copilot-agent|/var/lib/copilot-agent|authorized_keys|\.p12$|\.pfx$|\.keystore$|/\.netrc|/\.pgpass|\.htpasswd)`)
+var sensitivePat = regexp.MustCompile(`(?i)(/etc/shadow|/etc/gshadow|/etc/sudoers|/\.ssh/|/\.gnupg|/etc/ssl/private|\.pem$|\.key$|\.env$|id_rsa|id_ed25519|/proc/[0-9]+/environ|^/root(/|$)|\.kdbx|secret|credential|token|/etc/copilot-agent|/var/lib/copilot-agent|authorized_keys|\.p12$|\.pfx$|\.keystore$|/\.netrc|/\.pgpass|\.htpasswd|/\.aws/|/\.kube/config|/\.docker/config\.json|/\.my\.cnf|_history$|/etc/wireguard/|/system-connections/)`)
 
 // SensitivePath sagt, ob ein Pfad vertrauliche Inhalte vermuten lässt.
 func SensitivePath(p string) bool { return sensitivePat.MatchString(p) }

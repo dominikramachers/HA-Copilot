@@ -142,8 +142,12 @@ func runHelper(args []string) int {
 	defer stop()
 	slog.Info("helper starting", "version", version, "socket", *socket, "agent_uid", uid)
 	dir := filepath.Dir(*policyPath)
+	if err := update.PinHub(dir, *stateDir); err != nil {
+		slog.Warn("the hub certificate could not be remembered; updates without update_key are refused until it is", "error", err)
+	}
 	installer := &update.Installer{
-		Bin: *binPath, Dir: dir, StateDir: *stateDir, AgentUID: uid, Current: version, Arch: runtime.GOARCH,
+		Fetch: update.HubFetcher(dir, *stateDir),
+		Bin:   *binPath, Dir: dir, StateDir: *stateDir, AgentUID: uid, Current: version, Arch: runtime.GOARCH,
 		Restart: restartServices, Watchdog: scheduleRollback(*binPath, dir), CancelWatchdog: cancelRollback,
 	}
 	installer.Recover()

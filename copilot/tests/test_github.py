@@ -184,7 +184,7 @@ def toolbox(gh: FakeGithub, chat: Chat, level="write", repos=(), confirm=True, f
         policy=RepoPolicy(repos), confirm_writes=confirm,
         force_confirm=lambda: chat.attachments or chat.touched,
         ask=chat.ask, record=chat.events.append,
-        chat_allowed=lambda: chat.allowed_chat, allow_chat=lambda: setattr(chat, "allowed_chat", True),
+        chat_allowed=lambda repo: chat.allowed_chat, allow_chat=lambda repo: setattr(chat, "allowed_chat", True),
         next_id=chat.next_id, file_bytes=lambda name: (files or {}).get(name),
     )
     return box, {s.name: s.handler for s in box.specs()}
@@ -271,7 +271,7 @@ def test_read_tools_show_repos_files_and_lists():
 def test_level_none_offers_nothing_and_read_cannot_write():
     gh, chat = FakeGithub(), Chat()
     assert GithubToolbox(GithubApi(TOKEN), "none", policy=RepoPolicy(), confirm_writes=True, force_confirm=lambda: False, ask=chat.ask,
-                         record=chat.events.append, chat_allowed=lambda: False, allow_chat=lambda: None, next_id=chat.next_id).specs() == []
+                         record=chat.events.append, chat_allowed=lambda repo: False, allow_chat=lambda repo: None, next_id=chat.next_id).specs() == []
     box, tools = toolbox(gh, chat, level="read")
 
     async def scenario():
@@ -634,8 +634,8 @@ def test_commit_end_to_end_with_approval_topic_and_link(store):
         events = sse(await post)
         approval = next(e for e in events if e["type"] == "approval")
         assert approval["topic"] == "github" and "NEU.md" in approval["details"]
-        # nach dem Lesen fremder Inhalte gibt es kein „in diesem Chat immer zulassen“
-        assert approval["chat_ok"] is False
+        # in den eigenen Repositories gelesen ist kein Fremdinhalt: „für dieses Repo im Chat immer“ wird angeboten
+        assert approval["chat_ok"] is True
         assert gh.files_at("dora/smarthome", "docs")["NEU.md"] == b"hallo"
         tools = [e for e in events if e["type"] == "tool" and e["status"] == "ok"]
         assert [e["kind"] for e in tools] == ["gh-read", "gh-write"] and tools[-1]["link"].startswith("https://github.com/dora/smarthome/commit/")
@@ -656,3 +656,73 @@ def test_foreign_links_are_not_kept(store):
     ])
     stored = [m for m in store.list_messages("adm01", chat_id) if m["id"] == msg["id"]][0]["tools"]
     assert [t.get("link") for t in stored] == ["https://github.com/a/b/pull/1", None, None]
+
+
+# ------------------------------------------------------------------------- Eigenes oder fremdes
+
+def last_read(chat):
+    return [e for e in chat.events if e["kind"] == "gh-read" and e["status"] == "ok"][-1]
+
+
+def test_own_reads_are_marked_and_foreign_content_is_not():
+    gh, chat = FakeGithub(), Chat()
+    box, tools = toolbox(gh, chat)
+
+    def issue(number, author, commenter):
+        gh.fail[rf"GET /repos/dora/smarthome/issues/{number}$"] = (200, {"number": number, "state": "open", "title": "T", "user": {"login": author}})
+        gh.fail[rf"GET /repos/dora/smarthome/issues/{number}/comments$"] = (200, [{"user": {"login": commenter}, "body": "x"}])
+
+    issue(1, "dora", "dora")
+    issue(2, "fremder", "dora")
+    issue(3, "dora", "fremder")
+
+    async def scenario():
+        await tools["github_read_file"]({"repo": "dora/smarthome", "path": "README.md"})
+        assert last_read(chat).get("own") is True
+        await tools["github_tree"]({"repo": "dora/smarthome", "recursive": True})
+        assert last_read(chat).get("own") is True
+        for number, own in ((1, True), (2, False), (3, False)):
+            await tools["github_get"]({"repo": "dora/smarthome", "kind": "issue", "ref": str(number)})
+            assert bool(last_read(chat).get("own")) is own, number
+
+    run(scenario())
+
+
+def test_commit_hashes_and_pull_refs_are_not_taken_as_own_branches():
+    gh, chat = FakeGithub(), Chat()
+    box, _ = toolbox(gh, chat)
+
+    async def scenario():
+        assert await box._own_repo("dora/smarthome") and await box._own_repo("dora/smarthome", "main")
+        assert not await box._own_repo("dora/smarthome", "refs/pull/3/head")
+        assert not await box._own_repo("dora/smarthome", "0123456789abcdef")  # kann auf einen fremden Fork zeigen
+        assert not await box._own_repo("andere/smarthome")
+
+    run(scenario())
+
+
+def test_search_query_cannot_add_other_repositories():
+    gh, chat = FakeGithub(), Chat()
+    _, tools = toolbox(gh, chat)
+    with pytest.raises(ToolError):
+        run(tools["github_search_code"]({"repo": "dora/smarthome", "query": "token repo:andere/geheim"}))
+
+
+def test_generic_api_asks_for_everything_that_touches_branches_even_after_allow_chat():
+    gh, chat = FakeGithub(), Chat(answer="allow_chat")
+    _, tools = toolbox(gh, chat)
+    chat.allowed_chat = True
+
+    async def scenario():
+        for method, path in (("PUT", "/repos/dora/smarthome/pulls/1/merge"), ("POST", "/repos/dora/smarthome/git/refs"),
+                             ("PUT", "/repos/dora/smarthome/contents/a.txt"), ("POST", "/repos/dora/smarthome/releases")):
+            gh.fail[rf"{method} {path}$"] = (200, {})
+            before = len(chat.asked)
+            await tools["github_api"]({"method": method, "path": path, "body": {"x": 1}})
+            assert len(chat.asked) == before + 1 and chat.asked[-1][2] is False, path
+        gh.fail[r"POST /repos/dora/smarthome/issues/1/labels$"] = (200, [])
+        before = len(chat.asked)
+        await tools["github_api"]({"method": "POST", "path": "/repos/dora/smarthome/issues/1/labels", "body": {"labels": ["a"]}})
+        assert len(chat.asked) == before  # harmlos und für diesen Chat schon erlaubt
+
+    run(scenario())
