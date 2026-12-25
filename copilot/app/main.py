@@ -306,6 +306,10 @@ DESIGNS = ("dots", "hex", "plus", "plain")
 DEFAULT_DESIGN = "dots"
 
 
+class VoiceGenderBody(BaseModel):
+    gender: str = Field(max_length=8)
+
+
 class DesignBody(BaseModel):
     design: str = Field(default=DEFAULT_DESIGN, max_length=16)
 
@@ -994,6 +998,10 @@ def register_chat_routes(
         log.info("Gespeicherte Modellwahlen auf den Nachfolger umgestellt: %d", moved)
     server_hub = serverlib.hub_for(store, settings, SERVER_DIR, AGENT_BIN_DIR)
 
+    def voice_gender(profile_id: str) -> str:
+        """Gewählte Stimme der Person beim Sprechen (Standard weiblich)."""
+        return store.profile_voice_gender(profile_id) or voicelib.DEFAULT_GENDER
+
     def user_default_model(profile_id: str) -> str:
         """Standardmodell der Person für neue Chats ('' = Auto); ein nicht mehr wählbares Modell zählt als Auto."""
         wanted = store.profile_default_model(profile_id)
@@ -1152,6 +1160,7 @@ def register_chat_routes(
             "auto_models": list(dict.fromkeys(model_label(m) for t in (auto_tiers, auto_openai) if t for m in (t.light, t.normal))),
             "user_model": user_default_model(profile.id),
             "design": store.profile_design(profile.id) or DEFAULT_DESIGN,
+            "voice_gender": voice_gender(profile.id),
             "ha_look": store.profile_ha_look(profile.id),
             "openai": settings.openai_active,
             "limits": limits.current(),
@@ -1275,6 +1284,15 @@ def register_chat_routes(
         if not style_known(profile, body.style):
             raise HTTPException(status_code=422, detail=tr("Unbekannter Stil"))
         return {"style": store.set_profile_default_style(profile.id, body.style)}
+
+    @app.put("/api/me/voice", dependencies=[Depends(write_guard)])
+    def save_voice_gender(body: VoiceGenderBody, profile: Profile = Depends(current_profile)) -> dict:
+        """Weibliche oder männliche Stimme beim Sprechen (Einstellungen → Allgemein); gilt auf jedem Gerät."""
+        need_voice(profile)
+        if body.gender not in voicelib.GENDERS:
+            raise HTTPException(status_code=422, detail=tr("Unbekannte Stimme"))
+        store.set_profile_voice_gender(profile.id, "" if body.gender == voicelib.DEFAULT_GENDER else body.gender)
+        return {"gender": body.gender}
 
     @app.put("/api/me/design", dependencies=[Depends(write_guard)])
     def save_design(body: DesignBody, profile: Profile = Depends(current_profile)) -> dict:
@@ -1602,6 +1620,8 @@ def register_chat_routes(
             "allowed": allowed,
             "stt": await voice.provider() if allowed else "",
             "speech": await voice.speech() if allowed else "device",
+            "gender": voice_gender(profile.id),
+            "genders": await voice.genders() if allowed else [],  # Stimmen, die Home Assistant liefern kann
             "name": settings.app_name,
             "language": settings.language,
             "browser": settings.voice_browser_stt,
@@ -1629,7 +1649,7 @@ def register_chat_routes(
         need_voice(profile)
         started = time.monotonic()
         try:
-            audio, mime = await voice.speak(body.text)
+            audio, mime = await voice.speak(body.text, voice_gender(profile.id))
         except VoiceError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         log.info("Sprache: Stimme (%s) für %d Zeichen dauerte %.2f s", await voice.speech(), len(body.text), time.monotonic() - started)

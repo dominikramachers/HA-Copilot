@@ -404,9 +404,11 @@ def test_voice_row_warns_when_whisper_or_piper_are_entered_but_not_running():
     piper = voice_row(make(voice={**on, "output": "service"}), VoiceHa(stt=True, tts_down=True))
     assert piper["status"] == "warn" and "Piper" in piper["detail"] and "Stimme des Geräts" in piper["detail"]
     assert any("Piper" in step for step in piper["steps"])
-    # ein OpenAI-Schlüssel ersetzt beides: dann ist nichts zu warnen
-    key = voice_row(make(voice={**on, "output": "service", "openai_api_key": "sk-x"}), VoiceHa(stt_down=True, tts_down=True))
+    # ein OpenAI-Schlüssel ersetzt Whisper, aber nicht Piper: die Stimme kommt von Home Assistant oder vom Gerät
+    key = voice_row(make(voice={**on, "output": "service", "openai_api_key": "sk-x"}), VoiceHa(stt_down=True, tts=True))
     assert key["status"] == "ok" and "OpenAI" in key["detail"]
+    no_piper = voice_row(make(voice={**on, "output": "service", "openai_api_key": "sk-x"}), VoiceHa(tts_down=True))
+    assert no_piper["status"] == "warn" and "Piper" in no_piper["detail"]
     # bei voice.output: device spielt Piper keine Rolle
     device = voice_row(make(voice=on), VoiceHa(stt=True, tts_down=True))
     assert device["status"] == "ok"

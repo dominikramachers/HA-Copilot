@@ -141,18 +141,10 @@ def test_transcribe_without_any_engine_says_so():
 
 
 def test_speech_comes_from_the_device_unless_the_service_voice_is_chosen():
-    import asyncio
-    assert asyncio.run(service(**OPENAI).speech()) == "device"
-    assert asyncio.run(service(voice_output="service", **OPENAI).speech()) == "openai"
+    assert run(service(TtsHa(), **OPENAI).speech()) == "device"
+    assert run(service(TtsHa(), voice_output="service", **OPENAI).speech()) == "ha"
     with pytest.raises(VoiceError):
-        asyncio.run(service(**OPENAI).speak("Hallo"))
-
-
-def test_speak_with_openai_returns_mp3():
-    import asyncio
-    voice = service(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"ID3audio")), voice_output="service", **OPENAI)
-    audio, mime = asyncio.run(voice.speak("Hallo   Welt"))
-    assert audio == b"ID3audio" and mime == "audio/mpeg"
+        run(service(**OPENAI).speak("Hallo"))  # ohne Sprachausgabe in Home Assistant spricht das Gerät
 
 
 # ------------------------------------------------------------------ Schneller Pfad
@@ -606,30 +598,110 @@ def test_the_window_falls_back_to_the_browser_when_the_recognition_fails():
     assert "VOICE.browserOnly = false" in js and "Die Spracherkennung im Add-on antwortet nicht. Ich nutze jetzt die des Browsers." in js
 
 
-# ------------------------------------------------------------------ Stimme bei OpenAI (0.55.2)
+# ------------------------------------------------------------------ Stimme weiblich (Standard) oder männlich
 
-def sent_voice(**options):
-    import asyncio, json
+PIPER = ["de_DE-eva_k-x_low", "de_DE-karlsson-low", "de_DE-kerstin-low", "de_DE-pavoque-low", "de_DE-ramona-low",
+         "de_DE-thorsten-high", "de_DE-thorsten-low", "de_DE-thorsten-medium", "de_DE-mls-medium"]
+
+
+@pytest.mark.parametrize("voice_id,expected", [
+    ("de_DE-ramona-low", "female"), ("de_DE-thorsten-medium", "male"), ("de_DE-eva_k-x_low", "female"),
+    ("KatjaNeural", "female"), ("ConradNeural", "male"), ("SeraphinaMultilingualNeural", "female"),
+    ("en_US-hfc_male-medium", "male"), ("en_US-hfc_female-medium", "female"), ("de_DE-mls-medium", ""), ("", ""),
+])
+def test_voice_gender_from_the_voice_name(voice_id, expected):
+    assert voicelib.voice_gender(voice_id) == expected
+
+
+def test_pick_voice_keeps_the_configured_female_voice_and_finds_a_male_one():
+    pick = voicelib.pick_voice
+    assert pick(PIPER, "de_DE-ramona-low", "female") == ""  # weiblich: es bleibt wie in Home Assistant eingestellt
+    assert pick(PIPER, "", "female") == ""
+    assert pick(PIPER, "de_DE-ramona-low", "male") == "de_DE-thorsten-medium"  # „high“ ist auf kleinen Rechnern zu langsam
+    assert pick(PIPER, "de_DE-thorsten-medium", "male") == ""
+    assert pick(PIPER, "de_DE-thorsten-medium", "female") == "de_DE-ramona-low"
+    assert pick(["de_DE-ramona-low"], "de_DE-ramona-low", "male") is None
+
+
+class TtsHa(FakeHa):
+    """Home Assistant mit Sprachausgabe: merkt sich, mit welcher Stimme gesprochen wurde."""
+
+    def __init__(self, current="de_DE-ramona-low", voices=PIPER, stt=False):
+        super().__init__()
+        self.current, self.voices, self.stt, self.spoken = current, voices, stt, []
+
+    async def pipeline_engines(self):
+        return {"stt": self.stt, "tts": True}
+
+    async def tts_profile(self):
+        return {"engine": "tts.piper", "language": "de_DE", "voice": self.current, "voices": self.voices}
+
+    async def pipeline_tts(self, text):
+        self.spoken.append(self.current)
+        return b"ton", "audio/wav"
+
+    async def tts_speak(self, text, engine, language, voice):
+        assert engine == "tts.piper" and language == "de_DE"
+        self.spoken.append(voice)
+        return b"ton", "audio/mpeg"
+
+    async def pipeline_stt(self, pcm, rate):
+        return "von Whisper"
+
+
+def test_speak_uses_the_chosen_voice():
+    ha = TtsHa()
+    voice = service(ha, voice_output="service", **OPENAI)  # auch mit OpenAI-Schlüssel spricht Home Assistant, nicht OpenAI
+    assert run(voice.speech()) == "ha" and run(voice.genders()) == ["female", "male"]
+    run(voice.speak("Hallo"))
+    run(voice.speak("Hallo", "male"))
+    assert ha.spoken == ["de_DE-ramona-low", "de_DE-thorsten-medium"]
+
+
+def test_without_a_male_voice_only_female_is_offered():
+    voice = service(TtsHa(voices=["de_DE-ramona-low"]), voice_output="service")
+    assert run(voice.genders()) == ["female"]
+
+
+def test_without_speech_output_in_home_assistant_the_device_speaks():
+    voice = service(FakeHa(), voice_output="service", **OPENAI)
+    assert run(voice.speech()) == "device" and run(voice.genders()) == []
+
+
+def test_recognition_falls_back_to_whisper_when_openai_fails():
+    gone = httpx.MockTransport(lambda r: httpx.Response(404, json={"error": {"message": "model not found"}}))
+    assert run(service(TtsHa(stt=True), transport=gone, **OPENAI).transcribe(wav())) == "von Whisper"
+
+
+def test_recognition_sends_the_new_model_language_list_and_the_name():
     seen = {}
 
     def handler(request):
-        seen.update(json.loads(request.content))
-        return httpx.Response(200, content=b"ID3audio")
+        seen["body"] = request.content
+        return httpx.Response(200, json={"text": "Hallo"})
 
-    asyncio.run(service(transport=httpx.MockTransport(handler), voice_output="service", **OPENAI, **options).speak("Hallo"))
-    return seen["voice"]
-
-
-def test_openai_voice_is_female_nova_by_default_and_can_be_chosen():
-    assert sent_voice() == "nova"
-    assert sent_voice(voice_openai_voice="onyx") == "onyx"
+    run(service(transport=httpx.MockTransport(handler), app_name="Aria", **OPENAI).transcribe(wav()))
+    assert b"gpt-transcribe" in seen["body"] and b'name="languages[]"' in seen["body"]
+    assert b'name="keywords[]"' in seen["body"] and b"Aria" in seen["body"]
+    assert b'name="language"' not in seen["body"]
 
 
-def test_voice_openai_voice_option_default_choices_and_error():
-    from app.config import OPENAI_VOICES
+def test_each_person_chooses_female_or_male_and_female_is_the_default(store):
+    client = app_client(store, voice_access_default="on")
+    assert client.get("/api/me", headers=HEAD).json()["voice_gender"] == "female"
+    assert client.get("/api/voice", headers=HEAD).json()["gender"] == "female"
+    assert client.put("/api/me/voice", headers=HEAD, json={"gender": "male"}).json() == {"gender": "male"}
+    assert client.get("/api/me", headers=HEAD).json()["voice_gender"] == "male"
+    assert client.get("/api/voice", headers=HEAD).json()["gender"] == "male"
+    assert client.put("/api/me/voice", headers=HEAD, json={"gender": "robot"}).status_code == 422
+    assert client.put("/api/me/voice", headers=HEAD, json={"gender": "female"}).json() == {"gender": "female"}
+    assert client.get("/api/me", headers=HEAD).json()["voice_gender"] == "female"
 
-    assert parse_with_fixed(RAW, frozenset()).voice_openai_voice == "nova"
-    assert parse_with_fixed({**RAW, "voice": {"openai_voice": " Shimmer "}}, frozenset()).voice_openai_voice == "shimmer"
-    assert "nova" in OPENAI_VOICES and "alloy" in OPENAI_VOICES
-    with pytest.raises(ConfigError, match="voice.openai_voice"):
-        parse_with_fixed({**RAW, "voice": {"openai_voice": "bariton"}}, frozenset())
+
+def test_choosing_a_voice_needs_the_right_to_talk(store):
+    client = app_client(store, voice_access_default="off")
+    assert client.put("/api/me/voice", headers=HEAD, json={"gender": "male"}).status_code == 403
+
+
+def test_the_old_openai_voice_option_no_longer_stops_the_add_on():
+    parse_with_fixed({**RAW, "voice": {"openai_voice": "nova"}}, frozenset())

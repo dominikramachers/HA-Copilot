@@ -1,8 +1,9 @@
 """Sprache: Spracherkennung, Sprachausgabe und der schnelle Pfad für Gerätebefehle.
 
 Die Oberfläche nimmt einen Satz auf und schickt ihn als WAV (16 Bit, mono). Daraus wird hier Text: über OpenAI, wenn ein
-Schlüssel eingetragen ist, sonst über die Spracherkennung der bevorzugten Assist-Pipeline von Home Assistant. Ton wird nie
-gespeichert und nicht protokolliert.
+Schlüssel eingetragen ist, sonst (oder wenn OpenAI scheitert) über die Spracherkennung der bevorzugten Assist-Pipeline von
+Home Assistant. Ton wird nie gespeichert und nicht protokolliert. Vorgelesen wird von der Stimme des Geräts oder von der
+Sprachausgabe der Assist-Pipeline (z. B. Piper), wahlweise weiblich (Standard) oder männlich.
 
 Der schnelle Pfad (``quick_command``) gibt einen Satz zuerst an die eingebaute Satzerkennung von Home Assistant. Versteht
 sie ihn, wird sofort geschaltet, ohne KI. Ein Probelauf nennt vorher die Zielgeräte: heikle Geräte (Schlösser, Alarm,
@@ -26,9 +27,21 @@ from .i18n import tr
 log = logging.getLogger("copilot.voice")
 
 OPENAI_URL = "https://api.openai.com/v1/audio"
-STT_MODEL = "gpt-4o-mini-transcribe"
-TTS_MODEL = "gpt-4o-mini-tts"
-TTS_FALLBACK_VOICE = "nova"  # weibliche Stimme, wenn nichts anderes eingestellt ist
+STT_MODEL = "gpt-transcribe"
+GENDERS = ("female", "male")
+DEFAULT_GENDER = "female"
+# Namen der Stimmen von Piper und Home Assistant Cloud nach Klang; die Reihenfolge ist die Vorliebe bei der Auswahl
+FEMALE_VOICES = (
+    "ramona", "kerstin", "eva_k", "katja", "amala", "seraphina", "louisa", "maja", "tanja", "gisela", "klarissa", "elke",
+    "leni", "ingrid", "vreni", "amy", "lessac", "kathleen", "kristin", "cori", "alba", "jenny_dioco", "jenny", "ljspeech",
+    "aria", "ava", "emma", "michelle", "ana", "sonia", "libby",
+)
+MALE_VOICES = (
+    "thorsten", "karlsson", "pavoque", "conrad", "killian", "florian", "bernd", "christoph", "kasper", "klaus", "ralf",
+    "jonas", "jan", "thorsten_emotional", "ryan", "joe", "john", "bryce", "alan", "norman", "kusal", "danny", "guy",
+    "davis", "andrew", "brian", "christopher", "eric",
+)
+VOICE_QUALITY = ("medium", "low", "x_low", "high")  # „high“ zuletzt: auf kleinen Rechnern zu langsam
 REQUEST_TIMEOUT = 40
 MAX_SECONDS = 45  # längste Aufnahme je Satz
 MIN_SECONDS = 0.25
@@ -61,6 +74,43 @@ def voice_note(instructions: str = "") -> str:
     if instructions.strip():
         note += " Zusätzliche Wünsche der Person, die das Add-on eingerichtet hat: " + instructions.strip()
     return note
+
+
+def _voice_parts(voice_id: str) -> tuple[str, str]:
+    """``(Name, Qualität)`` einer Stimmen-Kennung: Piper „de_DE-thorsten-medium“, Cloud „KatjaNeural“."""
+    parts = str(voice_id or "").lower().split("-")
+    if len(parts) == 3 and parts[2] in VOICE_QUALITY:
+        return parts[1], parts[2]
+    return re.sub(r"(multilingual)?neural$", "", parts[-1]), ""
+
+
+def voice_gender(voice_id: str) -> str:
+    """``female``, ``male`` oder leer (unbekannt)."""
+    name = _voice_parts(voice_id)[0]
+    if "female" in name:
+        return "female"
+    if "male" in name:
+        return "male"
+    return "female" if name in FEMALE_VOICES else "male" if name in MALE_VOICES else ""
+
+
+def pick_voice(voices: list[str], current: str, gender: str) -> str | None:
+    """Stimme für die gewählte Art: ``""`` = die in Home Assistant eingestellte nehmen, ``None`` = keine passende da.
+
+    Weiblich ist der Standard: die eingestellte Stimme bleibt, solange sie nicht erkennbar männlich ist.
+    """
+    now = voice_gender(current)
+    if now == gender or (gender == DEFAULT_GENDER and not now):
+        return ""
+    order = FEMALE_VOICES if gender == "female" else MALE_VOICES
+
+    def rank(voice_id: str) -> tuple[int, int, str]:
+        name, quality = _voice_parts(voice_id)
+        return (order.index(name) if name in order else len(order),
+                VOICE_QUALITY.index(quality) if quality in VOICE_QUALITY else 0, voice_id)
+
+    fitting = sorted((v for v in voices if voice_gender(v) == gender), key=rank)
+    return fitting[0] if fitting else None
 
 
 class VoiceError(Exception):
@@ -133,7 +183,7 @@ class VoiceService:
     def __init__(self, settings: Any, ha: HaApi | None = None, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.openai_key = getattr(settings, "voice_openai_key", "")
         self.output = getattr(settings, "voice_output", "device")
-        self.tts_voice = getattr(settings, "voice_openai_voice", "") or TTS_FALLBACK_VOICE
+        self.name = getattr(settings, "app_name", "")
         self.language = getattr(settings, "language", "de")
         self.ha = ha if ha is not None and ha.enabled else None
         self.transport = transport
@@ -149,14 +199,27 @@ class VoiceService:
         return ""
 
     async def speech(self) -> str:
-        """Woher die Stimme kommt: ``device`` (Stimme des Geräts), ``openai`` oder ``ha``."""
-        if self.output != "service":
-            return "device"
-        if self.openai_key:
-            return "openai"
-        if self.ha is not None and (await self.ha.pipeline_engines())["tts"]:
+        """Woher die Stimme kommt: ``device`` (Stimme des Geräts) oder ``ha`` (Sprachausgabe von Home Assistant)."""
+        if self.output == "service" and await self._has_tts():
             return "ha"
         return "device"
+
+    async def genders(self) -> list[str]:
+        """Welche Stimmen die Sprachausgabe von Home Assistant liefern kann (leer: keine Sprachausgabe)."""
+        if not await self._has_tts():
+            return []
+        profile = await self._tts_profile()
+        return [g for g in GENDERS if pick_voice(profile["voices"], profile["voice"], g) is not None]
+
+    async def _has_tts(self) -> bool:
+        return self.ha is not None and bool((await self.ha.pipeline_engines())["tts"])
+
+    async def _tts_profile(self) -> dict:
+        try:
+            return await self.ha.tts_profile()  # type: ignore[union-attr]
+        except HaApiError as exc:
+            log.info("Stimmen von Home Assistant nicht abrufbar: %s", exc)
+            return {"engine": "", "language": "", "voice": "", "voices": []}
 
     # ---------------------------------------------------------- Spracherkennung
 
@@ -164,7 +227,13 @@ class VoiceService:
         pcm, rate = read_wav(wav)
         provider = await self.provider()
         if provider == "openai":
-            return await self._openai_stt(wav)
+            try:
+                return await self._openai_stt(wav)
+            except VoiceError:
+                if self.ha is None or not (await self.ha.pipeline_engines())["stt"]:
+                    raise
+                log.warning("OpenAI (Spracherkennung) ausgefallen, Home Assistant übernimmt diesen Satz")
+                provider = "ha"
         if provider == "ha":
             try:
                 return await self.ha.pipeline_stt(pcm, rate)  # type: ignore[union-attr]
@@ -174,12 +243,15 @@ class VoiceService:
         raise VoiceError(tr("Es ist keine Spracherkennung eingerichtet. Trage in der Add-on-Konfiguration unter „Sprechen mit der KI“ einen OpenAI-Schlüssel ein oder richte in Home Assistant unter Sprachassistenten eine Spracherkennung ein."))
 
     async def _openai_stt(self, wav: bytes) -> str:
+        data: dict[str, Any] = {"model": STT_MODEL, "languages[]": [self.language], "response_format": "json"}
+        if self.name:
+            data["keywords[]"] = [self.name]  # der Name der KI wird sonst gern falsch verstanden
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=10)) as client:
                 response = await client.post(
                     f"{OPENAI_URL}/transcriptions",
                     headers={"Authorization": f"Bearer {self.openai_key}"},
-                    data={"model": STT_MODEL, "language": self.language, "response_format": "json"},
+                    data=data,
                     files={"file": ("aufnahme.wav", wav, "audio/wav")},
                 )
         except (httpx.HTTPError, TimeoutError) as exc:
@@ -194,36 +266,22 @@ class VoiceService:
 
     # ------------------------------------------------------------ Sprachausgabe
 
-    async def speak(self, text: str) -> tuple[bytes, str]:
-        """Text sprechen lassen: ``(Ton, Medientyp)``. Nur wenn die Stimme nicht vom Gerät kommt."""
+    async def speak(self, text: str, gender: str = DEFAULT_GENDER) -> tuple[bytes, str]:
+        """Text über Home Assistant sprechen lassen: ``(Ton, Medientyp)``. Ohne Sprachausgabe dort spricht das Gerät."""
         text = " ".join(text.split())[:MAX_SPEAK_CHARS]
         if not text:
             raise VoiceError(tr("Kein Text zum Vorlesen."))
-        provider = await self.speech()
-        if provider == "openai":
-            return await self._openai_tts(text)
-        if provider == "ha":
-            try:
-                return await self.ha.pipeline_tts(text)  # type: ignore[union-attr]
-            except HaApiError as exc:
-                log.warning("Sprachausgabe über Home Assistant fehlgeschlagen: %s", exc)
-                raise VoiceError(tr("Die Sprachausgabe von Home Assistant antwortet nicht. Läuft das Add-on „Piper“?")) from None
-        raise VoiceError(tr("Die Stimme kommt vom Gerät."))
-
-    async def _openai_tts(self, text: str) -> tuple[bytes, str]:
+        if not await self._has_tts():
+            raise VoiceError(tr("Die Stimme kommt vom Gerät."))
+        profile = await self._tts_profile()
+        voice = pick_voice(profile["voices"], profile["voice"], gender)
         try:
-            async with httpx.AsyncClient(transport=self.transport, timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=10)) as client:
-                response = await client.post(
-                    f"{OPENAI_URL}/speech",
-                    headers={"Authorization": f"Bearer {self.openai_key}"},
-                    json={"model": TTS_MODEL, "voice": self.tts_voice, "input": text, "response_format": "mp3"},
-                )
-        except (httpx.HTTPError, TimeoutError) as exc:
-            log.warning("OpenAI (Sprachausgabe) nicht erreichbar: %s", type(exc).__name__)
-            raise VoiceError(tr("Die Sprachausgabe ist gerade nicht erreichbar.")) from None
-        if response.status_code != 200 or not response.content:
-            raise _openai_failure(response)
-        return response.content, "audio/mpeg"
+            if voice:
+                return await self.ha.tts_speak(text, profile["engine"], profile["language"], voice)  # type: ignore[union-attr]
+            return await self.ha.pipeline_tts(text)  # type: ignore[union-attr]
+        except HaApiError as exc:
+            log.warning("Sprachausgabe über Home Assistant fehlgeschlagen: %s", exc)
+            raise VoiceError(tr("Die Sprachausgabe von Home Assistant antwortet nicht. Läuft das Add-on „Piper“?")) from None
 
     # ------------------------------------------------------------ Schneller Pfad
 

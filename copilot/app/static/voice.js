@@ -639,7 +639,7 @@ function createSpeaker(alive, turn) {
 
   const worker = (async () => {
     const info = await voiceSettings();
-    let useService = info.speech !== "device";
+    let useService = await speakWithService(info);
     let started = false;
     const ready = []; // bis zu zwei Stücke sind schon bestellt, während das erste läuft
     const refill = () => {
@@ -655,7 +655,7 @@ function createSpeaker(alive, turn) {
       if (started) return;
       started = true;
       turn.firstSound = Date.now();
-      setVoiceState("speaking");
+      if (!turn.preview) setVoiceState("speaking");
     };
     for (;;) {
       if (!alive() || aborted) break;
@@ -678,7 +678,7 @@ function createSpeaker(alive, turn) {
           ok = true;
         } catch { useService = false; } // Stimme des Geräts als Rückfall, für diesen und alle weiteren Sätze
       }
-      if (!ok && alive() && !aborted) { begin(); ok = await speakDevice(item.text, alive, info.language); }
+      if (!ok && alive() && !aborted) { begin(); ok = await speakDevice(item.text, alive, info.language, info.gender); }
       if (ok) heardAny = true;
       else if (!heardAny) break; // gar nichts zu hören: nicht jeden Satz einzeln abwarten
     }
@@ -707,15 +707,72 @@ function reportTiming(turn) {
   api("api/voice/timing", { method: "POST", body: JSON.stringify(body) }).catch(() => { /* nur Messung */ });
 }
 
-function speakDevice(text, alive, language) {
+// Stimmen der Geräte nach Klang (die Browser nennen nur Namen). Apples „Eloquence“-Stimmen klingen wie ein Roboter.
+const DEVICE_VOICES = {
+  female: /\b(anna|helena|petra|katja|hedda|vicki|marlene|steffi|amala|seraphina|female|google deutsch|google us english|samantha|karen|zira|jenny|susan|victoria|moira|tessa|serena)\b/i,
+  male: /\b(markus|yannick|viktor|martin|stefan|conrad|killian|florian|male|daniel|alex|david|mark|george|guy|ryan|fred|aaron|arthur)\b/i,
+};
+const ROBOT_VOICES = /\b(eddy|reed|rocko|grandma|grandpa|flo|sandy|shelley)\b/i;
+
+function deviceLang(language) {
+  return language === "en" ? "en-US" : language === "de" ? "de-DE" : (document.documentElement.lang || "de");
+}
+
+// Die Stimme des Geräts für Sprache und Art: { voice, matched }. matched = sie klingt erkennbar wie gewünscht.
+function pickDeviceVoice(language, gender) {
+  const short = deviceLang(language).slice(0, 2).toLowerCase();
+  const all = (window.speechSynthesis?.getVoices() || []).filter((v) => v.lang?.toLowerCase().startsWith(short));
+  const natural = all.filter((v) => !ROBOT_VOICES.test(v.name || ""));
+  const list = [...natural.filter((v) => v.localService), ...natural.filter((v) => !v.localService)];
+  const named = list.find((v) => DEVICE_VOICES[gender || "female"].test(v.name || ""));
+  return { voice: named || list[0] || all[0] || null, matched: !!named };
+}
+
+// Manche Browser laden die Stimmen erst nach einem Augenblick.
+function deviceVoicesReady() {
+  const synth = window.speechSynthesis;
+  if (!synth || synth.getVoices().length) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(done, 500);
+    synth.addEventListener?.("voiceschanged", done, { once: true });
+  });
+}
+
+// Spricht das Add-on (Home Assistant) oder das Gerät? Kann nur eine Seite die gewählte Art (weiblich/männlich), gewinnt sie.
+async function speakWithService(info) {
+  const gender = info.gender || "female";
+  const server = (info.genders || []).includes(gender);
+  if (info.speech !== "device" && server) return true;
+  await deviceVoicesReady();
+  const device = pickDeviceVoice(info.language, gender).matched;
+  if (info.speech !== "device") return !device;
+  // weiblich ist der Standard: ohne erkennbaren Namen bleibt es wie eingestellt bei der Stimme des Geräts
+  return gender === "male" && !device && server;
+}
+
+// Kurze Probe nach dem Wechsel in den Einstellungen; liefert false, wenn es die gewählte Stimme hier nicht gibt.
+let previewToken = 0;
+async function voicePreview() {
+  stopSpeaking();
+  voiceInfo = null;
+  const mine = ++previewToken;
+  const info = await voiceSettings();
+  const gender = info.gender || "female";
+  const service = await speakWithService(info);
+  const fits = gender === "female" || (service ? (info.genders || []).includes(gender) : pickDeviceVoice(info.language, gender).matched);
+  await createSpeaker(() => mine === previewToken, { sentences: 0, preview: true }).finish(tr("Hallo, so klinge ich, wenn ich mit dir spreche."));
+  return fits;
+}
+
+function speakDevice(text, alive, language, gender) {
   return new Promise((resolve) => {
     const synth = window.speechSynthesis;
     if (!synth || !alive()) { resolve(false); return; }
     synth.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = language === "en" ? "en-US" : language === "de" ? "de-DE" : (document.documentElement.lang || "de");
-    const voice = synth.getVoices().find((v) => v.lang?.toLowerCase().startsWith(utterance.lang.slice(0, 2).toLowerCase()) && v.localService) ||
-      synth.getVoices().find((v) => v.lang?.toLowerCase().startsWith(utterance.lang.slice(0, 2).toLowerCase()));
+    utterance.lang = deviceLang(language);
+    const { voice } = pickDeviceVoice(language, gender);
     if (voice) utterance.voice = voice;
     let done = false, started = false;
     const begun = Date.now();

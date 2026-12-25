@@ -156,10 +156,7 @@ configuration:
         description: 'On (default): without an OpenAI key and without speech recognition in Home Assistant, the app uses the free speech recognition built into the browser (Chrome, Edge, Safari; missing in Firefox). The audio then goes to Google or Apple, not to this add-on. Off: talking then only works with an OpenAI key or Home Assistant.'
       output:
         name: Voice
-        description: device (default) = the device reads the answer aloud, free. service = the same service as speech recognition reads it aloud (OpenAI or Home Assistant), sounds better, costs a few cents at OpenAI.
-      openai_voice:
-        name: Voice at OpenAI
-        description: 'Only applies when the voice comes from OpenAI (Voice: service and an OpenAI key). Default nova (female). Usually female: nova, shimmer, coral and sage; male: echo, onyx and ash; alloy, fable, ballad and verse are in between or sound different per sentence. To try them out: platform.openai.com/audio/playground.'
+        description: device (default) = the device reads the answer aloud. service = Home Assistant's speech output reads it (for example Piper), local and free. Each person picks female or male in the app under Settings → General.
       instructions:
         name: Your own wishes for spoken answers (optional)
         description: 'One to three sentences the AI also follows for every spoken answer, for example “Always name the rooms” or “Answer in one sentence”. At most 600 characters. Empty: only the basic rules (short, the way people talk, no device names).'
@@ -168,7 +165,7 @@ configuration:
         description: Voice conversations not started inside a chat are not listed with your chats and are deleted after this many days (default 30, 0 = keep). Pinned ones stay.
       openai_api_key:
         name: OpenAI key for voice only (optional)
-        description: 'Key from platform.openai.com (API keys) for speech recognition (and the voice with output: service); a few cents per hour of speech, the API account needs its own credit. Empty: the OpenAI key of the group “Images” applies, and if that is empty too, the browser''s speech recognition. Recordings are sent to OpenAI.'
+        description: 'Key from platform.openai.com (API keys) for speech recognition; a few cents per hour of speech, the API account needs its own credit. Empty: the OpenAI key of the group “Images” applies, and if that is empty too, the browser''s speech recognition. Recordings are sent to OpenAI.'
       openai_key_expires:
         name: OpenAI key (voice) expires on
         description: Date (YYYY-MM-DD) for the reminder in the app, only for the own key of this group. 30 days before, a notice appears in the chat. Without its own key, the date under “Images” (images.openai_key_expires) applies.

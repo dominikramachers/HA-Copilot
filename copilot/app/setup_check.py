@@ -431,7 +431,7 @@ async def _check_voice(items: list[dict], ha: HaApi | None, settings: Settings) 
             return
     has_key = bool(settings.voice_openai_key)
     stt_down = bool(engines.get("stt_down")) and not has_key  # eingetragen, aber der Dienst läuft nicht
-    tts_down = bool(engines.get("tts_down")) and not has_key and settings.voice_output == "service"
+    tts_down = bool(engines.get("tts_down")) and settings.voice_output == "service"
     whisper_steps = [tr("Starte in Home Assistant unter Einstellungen → Apps das Add-on „Whisper“ (oder installiere es neu) und prüfe unter Einstellungen → Sprachassistenten, dass bei Sprache-zu-Text „faster-whisper“ steht.")]
     piper_steps = [tr("Starte in Home Assistant unter Einstellungen → Apps das Add-on „Piper“ (oder installiere es neu) und prüfe unter Einstellungen → Sprachassistenten, dass bei Text-zu-Sprache „piper“ steht. Oder stelle `voice.output` auf `device`.")]
     if has_key:
@@ -460,8 +460,6 @@ async def _check_voice(items: list[dict], ha: HaApi | None, settings: Settings) 
         return
     if settings.voice_output != "service":
         voice = tr("die Stimme des Geräts")
-    elif has_key:
-        voice = "OpenAI"
     elif engines["tts"]:
         voice = tr("Home Assistant (Sprachassistent)")
     elif engines.get("tts_down"):
