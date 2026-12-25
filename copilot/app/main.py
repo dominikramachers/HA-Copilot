@@ -91,6 +91,8 @@ from .ha_practice import NOTE as HA_PRACTICE_NOTE
 from .taskcheck import TASKS_NOTE, TaskState, TaskToolbox
 from .web_tools import WEB_NOTE, WebToolbox
 from . import voice as voicelib
+from . import live as livelib
+from . import voice_brain
 from .voice import VoiceError, VoiceService
 from .github_accounts import AccountError, GithubAccounts
 from . import connector_catalog, connector_icons
@@ -191,6 +193,7 @@ SECURITY_HEADERS = {
 
 
 # Aktionsarten, nach denen fremde Inhalte im Chat sein können: danach fragen schreibende Werkzeuge immer nach
+EXTERNAL_KINDS = ("web", "gh-read", "file-read", "skill-ext", "mcp-read", "mcp-write", "srv-read", "srv-write")  # fremde Inhalte gelesen
 TAINTING_KINDS = frozenset({"read", "execute", "write", "knowledge", "gh-read", "gh-write", "web", "file-read", "skill-ext", "mcp-read", "mcp-write", "srv-read", "srv-write"})
 
 
@@ -304,6 +307,19 @@ class StyleDefaultBody(BaseModel):
 # Hintergrund-Muster der Oberfläche (Einstellungen → Allgemein → Design); die Muster selbst zeichnet das Stylesheet.
 DESIGNS = ("dots", "hex", "plus", "plain")
 DEFAULT_DESIGN = "dots"
+
+
+class VoicePrepareBody(BaseModel):
+    chat_id: str | None = Field(default=None, max_length=64)
+    web: bool | None = None
+
+
+class VoiceLiveBody(BaseModel):
+    sdp: str = Field(min_length=10, max_length=livelib.MAX_SDP)
+
+
+class VoiceGenderBody(BaseModel):
+    gender: str = Field(max_length=8)
 
 
 class DesignBody(BaseModel):
@@ -994,6 +1010,10 @@ def register_chat_routes(
         log.info("Gespeicherte Modellwahlen auf den Nachfolger umgestellt: %d", moved)
     server_hub = serverlib.hub_for(store, settings, SERVER_DIR, AGENT_BIN_DIR)
 
+    def voice_gender(profile_id: str) -> str:
+        """Gewählte Stimme der Person beim Sprechen (Standard weiblich)."""
+        return store.profile_voice_gender(profile_id) or voicelib.DEFAULT_GENDER
+
     def user_default_model(profile_id: str) -> str:
         """Standardmodell der Person für neue Chats ('' = Auto); ein nicht mehr wählbares Modell zählt als Auto."""
         wanted = store.profile_default_model(profile_id)
@@ -1022,6 +1042,22 @@ def register_chat_routes(
             raise HTTPException(status_code=403, detail=tr("Sprache ist für dich nicht freigeschaltet."))
         if not voice_limit.allow(profile.id):
             raise HTTPException(status_code=429, detail=tr("Gerade zu viele Anfragen, bitte kurz warten"))
+
+    def live_available() -> bool:
+        return settings.voice_live and bool(settings.voice_openai_key)
+
+    def voice_setup(profile: Profile, specs: list, context: ContextToolbox, level: str, instructions: str, personal: str) -> voice_brain.Setup:
+        """Vorgaben der Sprachsitzung: kurze Systemanweisung und wenige Werkzeuge (aus denen der Antwort gefiltert)."""
+        tools = [s for s in specs if s.name in voice_brain.TOOLS]
+        system = voice_brain.system_prompt(settings.app_name, i18n.language() == "en")
+        system += "\n\n" + voicelib.voice_note(settings.voice_instructions)
+        system += "\n\n" + context.voice_note([p.label or p.id for p in settings.profiles], level, any(s.name.startswith("ha_") for s in tools))
+        if personal and personal.strip():
+            system += "\n\nPersönliche Anweisungen der Person:\n" + personal.strip()
+        if instructions and instructions.strip():
+            system += "\n\nAnweisungen für alle Chats dieses Projekts:\n" + instructions.strip()
+        return voice_brain.Setup(model=settings.voice_model, system=system, tools=tools, web=any(s.name == "web_fetch" for s in tools))
+
     title_lock = asyncio.Lock()  # Titel einzeln nacheinander, damit sie keine Antworten ausbremsen
     previews = PreviewStore()  # HTML-Vorschauen, nur im Arbeitsspeicher
     export_limit = RateLimiter(4, 600)  # ZIP-Export nicht im Sekundentakt
@@ -1152,6 +1188,7 @@ def register_chat_routes(
             "auto_models": list(dict.fromkeys(model_label(m) for t in (auto_tiers, auto_openai) if t for m in (t.light, t.normal))),
             "user_model": user_default_model(profile.id),
             "design": store.profile_design(profile.id) or DEFAULT_DESIGN,
+            "voice_gender": voice_gender(profile.id),
             "ha_look": store.profile_ha_look(profile.id),
             "openai": settings.openai_active,
             "limits": limits.current(),
@@ -1275,6 +1312,15 @@ def register_chat_routes(
         if not style_known(profile, body.style):
             raise HTTPException(status_code=422, detail=tr("Unbekannter Stil"))
         return {"style": store.set_profile_default_style(profile.id, body.style)}
+
+    @app.put("/api/me/voice", dependencies=[Depends(write_guard)])
+    def save_voice_gender(body: VoiceGenderBody, profile: Profile = Depends(current_profile)) -> dict:
+        """Weibliche oder männliche Stimme beim Sprechen (Einstellungen → Allgemein); gilt auf jedem Gerät."""
+        need_voice(profile)
+        if body.gender not in voicelib.GENDERS:
+            raise HTTPException(status_code=422, detail=tr("Unbekannte Stimme"))
+        store.set_profile_voice_gender(profile.id, "" if body.gender == voicelib.DEFAULT_GENDER else body.gender)
+        return {"gender": body.gender}
 
     @app.put("/api/me/design", dependencies=[Depends(write_guard)])
     def save_design(body: DesignBody, profile: Profile = Depends(current_profile)) -> dict:
@@ -1602,9 +1648,12 @@ def register_chat_routes(
             "allowed": allowed,
             "stt": await voice.provider() if allowed else "",
             "speech": await voice.speech() if allowed else "device",
+            "gender": voice_gender(profile.id),
+            "genders": await voice.genders() if allowed else [],  # Stimmen, die Home Assistant liefern kann
             "name": settings.app_name,
             "language": settings.language,
             "browser": settings.voice_browser_stt,
+            "live": allowed and live_available(),
             "chat_days": settings.voice_chat_days,
         }
 
@@ -1623,13 +1672,71 @@ def register_chat_routes(
         log.info("Sprache: Erkennung über %s dauerte %.2f s (%.1f KB Aufnahme)", await voice.provider(), time.monotonic() - started, len(audio) / 1024)
         return {"text": text, "command": voicelib.strip_wake(text, settings.app_name)}
 
+    @app.post("/api/voice/prepare", dependencies=[Depends(write_guard)])
+    async def voice_prepare(body: VoicePrepareBody, profile: Profile = Depends(current_profile)) -> dict:
+        """Beim Öffnen des Sprachfensters: die Sitzung schon starten. An Claude wird dabei noch nichts gesendet."""
+        need_voice(profile)
+        prepare = getattr(backend, "prepare_voice", None)
+        if prepare is None:
+            return {"ready": False}
+        chat_id = body.chat_id or ""
+        chat = store.get_chat(profile.id, chat_id) if chat_id else {}
+        if chat is None:
+            raise HTTPException(status_code=404, detail=tr("Dieser Chat existiert nicht mehr."))
+        incognito = chat.get("kind") == "incognito"
+        level = ha_level(profile)
+        if level == "write":
+            level = "execute"
+
+        async def deny(label: str, details: str, offer_chat: bool) -> str:
+            return "deny"
+
+        # Nur für die Beschreibung der Werkzeuge: Anzeige und Rechte bindet jede gesprochene Nachricht selbst
+        quiet: dict = {"record": lambda event: None, "next_id": lambda: 0}
+        specs = []
+        if level in ("read", "execute") and ha is not None:
+            specs += HaToolbox(
+                ha, level, limit_to_exposed=settings.ha_limit_to_exposed, confirm_writes=True, force_confirm=False,
+                ask=deny, chat_allowed=lambda: False, allow_chat=lambda: None, **quiet,
+            ).specs()
+        context = ContextToolbox(
+            store, profile.id, profile.label,
+            project_id=store.chat_project_id(profile.id, chat_id) if chat_id else None, chat_id=chat_id,
+            memory_enabled=settings.memory_enabled and not incognito, household_write=household_writable(profile),
+            force_confirm=False, ask=deny, skills_write=not incognito, **quiet,
+        )
+        specs += context.specs()
+        if settings.web_level(profile) == "on" and body.web is not False:
+            specs += WebToolbox(**quiet).specs()
+        setup = voice_setup(
+            profile, specs, context, level,
+            store.chat_instructions(profile.id, chat_id) if chat_id else "", store.profile_instructions(profile.id),
+        )
+        await prepare(profile.id, setup, chat_id)
+        return {"ready": True}
+
+    @app.post("/api/voice/live", dependencies=[Depends(write_guard)])
+    async def voice_live(body: VoiceLiveBody, profile: Profile = Depends(current_profile)) -> dict:
+        """Live-Gespräch beginnen: das Verbindungsangebot des Browsers an OpenAI weitergeben. Der Schlüssel bleibt hier."""
+        need_voice(profile)
+        if not live_available():
+            raise HTTPException(status_code=403, detail=tr("Das Live-Gespräch ist nicht eingeschaltet."))
+        config = livelib.session_config(settings.app_name, profile.label, settings.language,
+                                        voice_gender(profile.id), settings.voice_instructions)
+        try:
+            session_id, answer = await livelib.create_session(settings.voice_openai_key, config, body.sdp, voice.transport)
+        except VoiceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        log.info("Sprache: Live-Gespräch begonnen (%s, Stimme %s)", session_id, config["audio"]["output"]["voice"])
+        return {"sdp": answer, "idle": livelib.CLOSE_SECONDS, "max": livelib.MAX_SECONDS}
+
     @app.post("/api/voice/speak", dependencies=[Depends(write_guard)])
     async def voice_speak(body: VoiceTextBody, profile: Profile = Depends(current_profile)) -> Response:
         """Ein Stück Antwort vorlesen lassen (nur wenn die Stimme nicht vom Gerät kommt)."""
         need_voice(profile)
         started = time.monotonic()
         try:
-            audio, mime = await voice.speak(body.text)
+            audio, mime = await voice.speak(body.text, voice_gender(profile.id))
         except VoiceError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         log.info("Sprache: Stimme (%s) für %d Zeichen dauerte %.2f s", await voice.speech(), len(body.text), time.monotonic() - started)
@@ -3422,13 +3529,14 @@ def register_chat_routes(
         image_names = {f.name for f in files if f.kind == "image"}
 
         specs = []
+        toolbox = None
         if level in ("read", "execute", "write") and ha is not None:
             toolbox = HaToolbox(
                 ha, level,
                 limit_to_exposed=settings.ha_limit_to_exposed,
                 confirm_writes=settings.ha_write_confirm == "ask",
                 # Dateien können eingeschleuste Anweisungen enthalten: dann nichts ohne ausdrückliches Zulassen
-                force_confirm=lambda: imported or any(a["kind"] in ("web", "gh-read", "file-read", "skill-ext", "mcp-read", "mcp-write", "srv-read", "srv-write") for a in run.actions.values()),
+                force_confirm=lambda: imported or any(a["kind"] in EXTERNAL_KINDS for a in run.actions.values()),
                 attached=bool(files),  # Dateianhang: fragt nach; „In diesem Chat immer zulassen“ gilt auch dafür (ab 0.69.4)
                 ask=ask,
                 record=run.push,
@@ -3439,7 +3547,7 @@ def register_chat_routes(
                 next_id=run.next_tool_id,
             )
             specs += toolbox.specs()
-        context = ContextToolbox(
+        context = context_box = ContextToolbox(
             store, profile.id, profile.label,
             project_id=store.chat_project_id(profile.id, chat_id),
             chat_id=chat_id,
@@ -3571,6 +3679,9 @@ def register_chat_routes(
             why = GITHUB_OFF_NO_TOKEN
             extra["note"] += "\n" + GITHUB_OFF_NOTE.format(why=why)
 
+        # Gesprochen antwortet, wenn möglich, die offene Sprachsitzung: läuft schon, kennt den Verlauf, wenige Werkzeuge
+        voice_stream = getattr(backend, "voice_stream", None) if spoken else None
+
         async def generate() -> None:
             error: str | None = None
             usagelib.bind(store, profile.id, "voice" if spoken else "chat")
@@ -3684,9 +3795,34 @@ def register_chat_routes(
                         run.push({"type": "delta", "text": result.report[at:at + 700]})
                         await asyncio.sleep(0)
 
+                async def run_voice() -> None:
+                    """Antwort aus der offenen Sprachsitzung; die Zustände des Zuhauses gehen gleich mit."""
+                    states = None
+                    if toolbox is not None:
+                        try:
+                            states = await toolbox.snapshot()
+                        except Exception:
+                            log.warning("Zustände für die Sprachsitzung nicht lesbar", exc_info=True)
+                    setup = voice_setup(profile, specs, context_box, level, instructions, personal)
+                    spoken_history = ([{"role": "summary", "content": summary}] if summary else []) + [
+                        {"id": m["id"], "role": m["role"], "content": m["content"], "at": m.get("created_at")} for m in pending
+                    ]
+                    async with asyncio.timeout(REQUEST_TIMEOUT + (TOOL_EXTRA_TIMEOUT if setup.tools else 0)):
+                        live = _pump(lambda: voice_stream(
+                            profile.id, setup, spoken_history, asked, chat_id=chat_id, question_id=question["id"], states=states,
+                            at=question["created_at"], record=run.push, next_id=run.next_tool_id, on_limit=limits.update,
+                            keep=lambda: not any(a["kind"] in EXTERNAL_KINDS for a in run.actions.values()),
+                        ), KEEPALIVE_SECONDS)
+                        async with contextlib.aclosing(live):
+                            async for piece in live:
+                                if piece is not None:
+                                    run.push({"type": "delta", "text": piece})
+
                 try:
                     if research:
                         await run_research()
+                    elif voice_stream is not None:
+                        await run_voice()
                     else:
                         async with asyncio.timeout(REQUEST_TIMEOUT + (TOOL_EXTRA_TIMEOUT if specs else 0)):
                             live = _pump(lambda: backend.stream(context, asked, effort, **extra), KEEPALIVE_SECONDS)
@@ -4458,6 +4594,9 @@ async def _serve(
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await scheduler.shutdown()
+        voice = getattr(backend, "voice", None)
+        if voice is not None:
+            await voice.close_all()
 
 
 def main() -> None:

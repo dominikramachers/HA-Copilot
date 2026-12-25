@@ -1643,5 +1643,20 @@
  "Fortschritt der Aktualisierung": "Update progress",
  "Schritt {0} von {1}": "Step {0} of {1}",
  "1 Paket": "1 package",
- "{0} Pakete": "{0} packages"
+ "{0} Pakete": "{0} packages",
+ "Stimme beim Sprechen": "Voice when talking",
+ "Gilt für dich auf jedem Gerät. Nach dem Antippen hörst du eine Probe.": "Applies to you on every device. Tap a choice to hear a sample.",
+ "Weiblich": "Female",
+ "Männlich": "Male",
+ "Auf diesem Gerät gibt es keine männliche Stimme. Du hörst deshalb die vorhandene.": "This device has no male voice, so you hear the one it has.",
+ "Hallo, so klinge ich, wenn ich mit dir spreche.": "Hello, this is how I sound when I talk to you.",
+  "Das Live-Gespräch kommt nicht zustande.": "The live conversation could not be started.",
+  "Das Live-Gespräch kommt nicht zustande. Tippe zum Sprechen.": "The live conversation could not be started. Tap to speak.",
+  "Das habe ich nicht verstanden. Sag es bitte noch einmal.": "I did not catch that. Please say it again.",
+  "Die Verbindung ist abgebrochen. Tippe zum Sprechen.": "The connection was lost. Tap to speak.",
+  "Erledigt.": "Done.",
+  "Gespräch beendet. Tippe zum Sprechen.": "Conversation ended. Tap to speak.",
+  "Ich höre dir stattdessen Satz für Satz zu.": "I will listen sentence by sentence instead.",
+  "Ich verbinde …": "Connecting …",
+  "Tippe auf „Sprechen“, damit ich zu hören bin.": "Tap “Speak” so you can hear me."
 }

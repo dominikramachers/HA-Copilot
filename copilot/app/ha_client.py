@@ -35,6 +35,7 @@ class HaApi:
         self._timeout = timeout
         self._themes: tuple[float, dict | None] | None = None
         self._engines: tuple[float, dict[str, bool]] | None = None
+        self._tts: tuple[float, dict[str, Any]] | None = None
         self._pictures: dict[str, tuple[bytes, str]] = {}
 
     @property
@@ -160,7 +161,19 @@ class HaApi:
             {"start_stage": "tts", "end_stage": "tts", "input": {"text": text}}, None, "tts-end", timeout
         )
         output = data.get("tts_output") or {}
-        url = str(output.get("url") or "")
+        return await self._tts_audio(str(output.get("url") or ""), str(output.get("mime_type") or ""), timeout)
+
+    async def tts_speak(self, text: str, engine: str, language: str, voice: str, timeout: float = 40.0) -> tuple[bytes, str]:
+        """Wie ``pipeline_tts``, aber mit einer bestimmten Stimme (männlich oder weiblich je nach Wahl der Person)."""
+        body: dict[str, Any] = {"engine_id": engine, "message": text, "options": {"voice": voice}}
+        if language:
+            body["language"] = language
+        made = await self.rest("POST", "/tts_get_url", body)
+        path = str(made.get("path") or "") if isinstance(made, dict) else ""
+        return await self._tts_audio(path, "", timeout)
+
+    async def _tts_audio(self, url: str, mime: str, timeout: float) -> tuple[bytes, str]:
+        """Den erzeugten Ton bei Home Assistant abholen; ``url`` ist ein Pfad unter ``/api/``."""
         if not url.startswith("/api/") or ".." in url or not self._rest_url:
             raise HaApiError("assist_pipeline: keine Adresse für den Ton")
         try:
@@ -170,7 +183,26 @@ class HaApi:
             raise HaApiError(f"tts_proxy: {type(exc).__name__}") from None
         if response.status_code != 200 or not response.content:
             raise HaApiError(f"tts_proxy: HTTP {response.status_code}")
-        return response.content, str(output.get("mime_type") or response.headers.get("content-type") or "audio/mpeg").split(";")[0]
+        return response.content, str(mime or response.headers.get("content-type") or "audio/mpeg").split(";")[0]
+
+    async def tts_profile(self) -> dict[str, Any]:
+        """Sprachausgabe der bevorzugten Pipeline: ``{engine, language, voice, voices}`` (kurz zwischengespeichert)."""
+        now = time.monotonic()
+        if self._tts and now - self._tts[0] < THEME_TTL:
+            return self._tts[1]
+        value: dict[str, Any] = {"engine": "", "language": "", "voice": "", "voices": []}
+        result = await self.call({"type": "assist_pipeline/pipeline/list"}) or {}
+        preferred = result.get("preferred_pipeline")
+        for pipeline in result.get("pipelines") or []:
+            if pipeline.get("id") == preferred:
+                value["engine"] = str(pipeline.get("tts_engine") or "")
+                value["language"] = str(pipeline.get("tts_language") or "")
+                value["voice"] = str(pipeline.get("tts_voice") or "")
+        if value["engine"] and value["language"]:
+            found = await self.call({"type": "tts/engine/voices", "engine_id": value["engine"], "language": value["language"]}) or {}
+            value["voices"] = [str(v["voice_id"]) for v in found.get("voices") or [] if isinstance(v, dict) and v.get("voice_id")]
+        self._tts = (now, value)
+        return value
 
     async def pipeline_engines(self) -> dict[str, bool]:
         """Was die bevorzugte Assist-Pipeline wirklich kann (kurz zwischengespeichert).

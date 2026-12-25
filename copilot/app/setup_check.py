@@ -235,7 +235,13 @@ def static_items(
             stt = tr("den Browser (kostenlos, über Google oder Apple) oder, falls eingerichtet, Home Assistant")
         else:
             stt = tr("Home Assistant (Sprachassistent)")
-        items.append(_item("voice", "optional", "ok", tr("Sprechen mit der KI"), tr("Mikrofon-Knopf im Chat. Spracherkennung über {stt}.", stt=stt)))
+        text = tr("Mikrofon-Knopf im Chat. Spracherkennung über {stt}.", stt=stt)
+        if settings.voice_live:
+            if settings.voice_openai_key:
+                text += " " + tr("Das Sprachfenster führt ein Live-Gespräch über OpenAI (Kosten je Minute).")
+            else:
+                text += " " + tr("Für das Live-Gespräch (`voice.live`) fehlt ein OpenAI-Schlüssel.")
+        items.append(_item("voice", "optional", "ok", tr("Sprechen mit der KI"), text))
     else:
         items.append(_item(
             "voice", "optional", "off", tr("Sprechen mit der KI"),
@@ -431,7 +437,7 @@ async def _check_voice(items: list[dict], ha: HaApi | None, settings: Settings) 
             return
     has_key = bool(settings.voice_openai_key)
     stt_down = bool(engines.get("stt_down")) and not has_key  # eingetragen, aber der Dienst läuft nicht
-    tts_down = bool(engines.get("tts_down")) and not has_key and settings.voice_output == "service"
+    tts_down = bool(engines.get("tts_down")) and settings.voice_output == "service"
     whisper_steps = [tr("Starte in Home Assistant unter Einstellungen → Apps das Add-on „Whisper“ (oder installiere es neu) und prüfe unter Einstellungen → Sprachassistenten, dass bei Sprache-zu-Text „faster-whisper“ steht.")]
     piper_steps = [tr("Starte in Home Assistant unter Einstellungen → Apps das Add-on „Piper“ (oder installiere es neu) und prüfe unter Einstellungen → Sprachassistenten, dass bei Text-zu-Sprache „piper“ steht. Oder stelle `voice.output` auf `device`.")]
     if has_key:
@@ -460,8 +466,6 @@ async def _check_voice(items: list[dict], ha: HaApi | None, settings: Settings) 
         return
     if settings.voice_output != "service":
         voice = tr("die Stimme des Geräts")
-    elif has_key:
-        voice = "OpenAI"
     elif engines["tts"]:
         voice = tr("Home Assistant (Sprachassistent)")
     elif engines.get("tts_down"):

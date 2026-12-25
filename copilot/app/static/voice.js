@@ -9,7 +9,9 @@
 const VOICE = {
   RATE: 16000,
   MAX_SECONDS: 30,
-  END_SILENCE: 1.1,     // so lange Stille nach dem Sprechen beendet die Aufnahme
+  END_SILENCE: 0.8,     // so lange Stille nach dem Sprechen beendet die Aufnahme
+  EARLY_SILENCE: 0.35,  // schon nach dieser Pause geht die Aufnahme zur Erkennung; spricht die Person weiter, wird sie verworfen
+  EARLY_TRIES: 3,       // höchstens so oft je Satz (jeder Versuch ist eine Anfrage an die Erkennung)
   START_WAIT: 12,       // so lange wartet das Fenster auf den Satzanfang, danach „Tippe zum Sprechen“
   MIN_SPEECH: 0.25,
   CHUNK_CHARS: 600,
@@ -161,7 +163,23 @@ async function openVoice() {
   setVoiceState("idle");
   $("voice-close").focus();
   startRing();
-  voiceLoop(token);
+  prepareVoiceSession(); // die KI schon starten, während die Person spricht
+  beginTalking(token);
+}
+
+// Live-Gespräch (live.js), wenn eingeschaltet; sonst und wenn es nicht zustande kommt: eine Aufnahme je Satz.
+async function beginTalking(token) {
+  voiceInfo = null; // jedes Mal frisch fragen, damit eine neue Einstellung gleich greift
+  const info = await voiceSettings();
+  if (!VOICE.open || token !== VOICE.token) return;
+  if (info.live && window.RTCPeerConnection && await startLive(token)) return;
+  if (VOICE.open && token === VOICE.token) voiceLoop(token);
+}
+
+// Fehler sind hier egal: ohne Vorbereitung startet die Sitzung mit der ersten Nachricht.
+function prepareVoiceSession() {
+  api("api/voice/prepare", { method: "POST", body: JSON.stringify({ chat_id: VOICE.chatId, ...(state.me?.web && !state.web ? { web: false } : {}) }) })
+    .catch(() => {});
 }
 
 // Welche Spracherkennung gilt: "server" (OpenAI oder Home Assistant), "browser" (kostenloser Rückfall) oder "" (keine).
@@ -188,6 +206,7 @@ async function missingText() {
 function closeVoice() {
   if (!VOICE.open) return;
   VOICE.token++;
+  stopLive();
   stopCapture();
   stopSpeaking();
   VOICE.open = false;
@@ -225,6 +244,8 @@ function setMuted(on) {
   mute.setAttribute("aria-pressed", on ? "true" : "false");
   mute.setAttribute("aria-label", on ? tr("Mikrofon einschalten") : tr("Mikrofon stummschalten"));
   mute.classList.toggle("off", on);
+  if (liveActive()) { muteLive(on); return; }
+  if (LIVE.connecting) return; // wird beim Verbinden übernommen
   if (on) {
     VOICE.token++;           // laufende Aufnahme verwerfen
     stopCapture();
@@ -232,7 +253,7 @@ function setMuted(on) {
     else if (VOICE.state === "idle") setVoiceState("muted");
   } else if (VOICE.state === "muted") {
     setVoiceState("idle");
-    voiceLoop(++VOICE.token);
+    beginTalking(++VOICE.token);
   }
 }
 
@@ -240,10 +261,11 @@ function setMuted(on) {
 function talkNow() {
   if (!VOICE.open || VOICE.state === "thinking") return;
   if (VOICE.muted) setMuted(false);
+  if (liveActive()) return; // im Live-Gespräch einfach sprechen
   unlockAudio();
   stopSpeaking();
   stopCapture();
-  voiceLoop(++VOICE.token);
+  beginTalking(++VOICE.token);
 }
 
 // ------------------------------------------------------------- Aufnahme
@@ -276,12 +298,12 @@ function stopCapture() {
 }
 
 // Ein Satz: wartet auf den Anfang, nimmt auf, bis eine Pause kommt. Gibt 16-kHz-Samples zurück (null = nichts gesagt / abgebrochen).
-function recordSentence(token) {
+function recordSentence(token, ahead) {
   return new Promise((resolve) => {
     const inRate = VOICE.ctx.sampleRate;
     const chunks = [];
     let heard = false, speech = 0, quiet = 0, waited = 0, floor = 0.01, total = 0;
-    let preroll = [];
+    let preroll = [], sent = false, tries = 0;
     VOICE.proc.onaudioprocess = (event) => {
       if (token !== VOICE.token) { VOICE.proc.onaudioprocess = null; resolve(null); return; }
       const data = new Float32Array(event.inputBuffer.getChannelData(0));
@@ -305,6 +327,12 @@ function recordSentence(token) {
       chunks.push(data);
       total += seconds;
       if (loud) { speech += seconds; quiet = 0; } else quiet += seconds;
+      if (loud && sent) { sent = false; ahead.cancel(); } // es geht weiter: die frühe Erkennung verwerfen
+      if (ahead && !sent && tries < VOICE.EARLY_TRIES && quiet >= VOICE.EARLY_SILENCE && speech >= VOICE.MIN_SPEECH) {
+        sent = true;
+        tries += 1;
+        ahead.start(downsample(chunks, inRate));
+      }
       if (quiet >= VOICE.END_SILENCE || total >= VOICE.MAX_SECONDS) {
         VOICE.proc.onaudioprocess = null;
         resolve(speech >= VOICE.MIN_SPEECH ? downsample(chunks, inRate) : null);
@@ -406,23 +434,34 @@ async function voiceLoop(token) {
   }
 }
 
+function uploadRecording(samples, signal) {
+  return fetch("api/voice/transcribe", {
+    method: "POST", credentials: "same-origin", signal,
+    headers: { "X-Requested-With": "ki-chat", "Content-Type": "audio/wav" },
+    body: toWav(samples),
+  });
+}
+
 // Spracherkennung über das Add-on (OpenAI oder Home Assistant): Aufnahme als WAV hochladen.
 // Gibt {text, command} zurück, "" wenn nichts gesagt wurde, null wenn abgebrochen wurde.
 async function listenServer(token, alive) {
   await startCapture();
   if (!alive()) { stopCapture(); return null; }
   VOICE.meter = true;
-  const samples = await recordSentence(token);
+  // Nur bei der schnellen Erkennung von OpenAI: ein lokales Whisper würde durch verworfene Versuche langsamer.
+  let early = null;
+  const drop = () => { early?.stop.abort(); early = null; };
+  const ahead = (await voiceSettings()).stt === "openai" ? {
+    start: (part) => { const stop = new AbortController(); early = { stop, response: uploadRecording(part, stop.signal).catch(() => null) }; },
+    cancel: drop,
+  } : null;
+  const samples = await recordSentence(token, ahead);
   stopCapture();
-  if (!alive()) return null;
-  if (!samples) return "";
+  if (!alive() || !samples) { drop(); return alive() ? "" : null; }
   setVoiceState("thinking");
   const uploaded = Date.now();
-  const response = await fetch("api/voice/transcribe", {
-    method: "POST", credentials: "same-origin",
-    headers: { "X-Requested-With": "ki-chat", "Content-Type": "audio/wav" },
-    body: toWav(samples),
-  });
+  let response = early ? await early.response : null;
+  if (!response?.ok) response = await uploadRecording(samples);
   if (response.status === 401) { window.location.assign("login"); return null; }
   if (!response.ok) {
     const failure = await voiceError(response);
@@ -602,17 +641,11 @@ function unlockAudio() {
 
 const ABBREVIATION = /(?:^|[\s(])(?:\p{L}|\d{1,2}|ca|bzw|usw|etc|vgl|ggf|ggfs|inkl|evtl|Nr|Dr|Std|max|min|sog)\.$/iu;
 
-// Liest die Antwort satzweise vor: Sobald ein ganzer Satz da ist, wird er gesprochen, während der Rest noch geschrieben wird.
-// feed(text) bekommt den bisherigen Antworttext, finish(text) den ganzen; finish gibt true zurück, wenn etwas zu hören war
-// (oder nichts zu sagen war), sonst false (blockiert, Fehler, Zeitüberschreitung).
-function createSpeaker(alive, turn) {
-  let seen = 0, ended = false, aborted = false, heardAny = false, wake = null, queued = 0;
-  const pending = [];
-  const poke = () => { const w = wake; wake = null; if (w) w(); };
-  const push = (text) => { for (const part of speechChunks(text)) { pending.push(part); turn.sentences++; } };
-
+// Schneidet aus dem bisherigen Antworttext die fertigen Sätze heraus und gibt jeden an push weiter.
+function sentenceCutter(push) {
+  let seen = 0;
   // Schneidet aus dem bisherigen Text die fertigen Sätze heraus (Satzende plus Leerraum, oder Zeilenumbruch).
-  const take = (raw, final) => {
+  return (raw, final) => {
     let text = raw;
     if (!final && (text.match(/```/g) || []).length % 2) text = text.slice(0, text.lastIndexOf("```")); // offener Codeblock wird nicht gesprochen
     const fences = [];
@@ -636,10 +669,22 @@ function createSpeaker(alive, turn) {
     }
     seen = Math.max(seen, start);
   };
+}
+
+// Liest die Antwort satzweise vor: Sobald ein ganzer Satz da ist, wird er gesprochen, während der Rest noch geschrieben wird.
+// feed(text) bekommt den bisherigen Antworttext, finish(text) den ganzen; finish gibt true zurück, wenn etwas zu hören war
+// (oder nichts zu sagen war), sonst false (blockiert, Fehler, Zeitüberschreitung).
+function createSpeaker(alive, turn) {
+  let ended = false, aborted = false, heardAny = false, wake = null, queued = 0;
+  const pending = [];
+  const poke = () => { const w = wake; wake = null; if (w) w(); };
+  const push = (text) => { for (const part of speechChunks(text)) { pending.push(part); turn.sentences++; } };
+
+  const take = sentenceCutter(push);
 
   const worker = (async () => {
     const info = await voiceSettings();
-    let useService = info.speech !== "device";
+    let useService = await speakWithService(info);
     let started = false;
     const ready = []; // bis zu zwei Stücke sind schon bestellt, während das erste läuft
     const refill = () => {
@@ -655,7 +700,7 @@ function createSpeaker(alive, turn) {
       if (started) return;
       started = true;
       turn.firstSound = Date.now();
-      setVoiceState("speaking");
+      if (!turn.preview) setVoiceState("speaking");
     };
     for (;;) {
       if (!alive() || aborted) break;
@@ -678,7 +723,7 @@ function createSpeaker(alive, turn) {
           ok = true;
         } catch { useService = false; } // Stimme des Geräts als Rückfall, für diesen und alle weiteren Sätze
       }
-      if (!ok && alive() && !aborted) { begin(); ok = await speakDevice(item.text, alive, info.language); }
+      if (!ok && alive() && !aborted) { begin(); ok = await speakDevice(item.text, alive, info.language, info.gender); }
       if (ok) heardAny = true;
       else if (!heardAny) break; // gar nichts zu hören: nicht jeden Satz einzeln abwarten
     }
@@ -707,15 +752,72 @@ function reportTiming(turn) {
   api("api/voice/timing", { method: "POST", body: JSON.stringify(body) }).catch(() => { /* nur Messung */ });
 }
 
-function speakDevice(text, alive, language) {
+// Stimmen der Geräte nach Klang (die Browser nennen nur Namen). Apples „Eloquence“-Stimmen klingen wie ein Roboter.
+const DEVICE_VOICES = {
+  female: /\b(anna|helena|petra|katja|hedda|vicki|marlene|steffi|amala|seraphina|female|google deutsch|google us english|samantha|karen|zira|jenny|susan|victoria|moira|tessa|serena)\b/i,
+  male: /\b(markus|yannick|viktor|martin|stefan|conrad|killian|florian|male|daniel|alex|david|mark|george|guy|ryan|fred|aaron|arthur)\b/i,
+};
+const ROBOT_VOICES = /\b(eddy|reed|rocko|grandma|grandpa|flo|sandy|shelley)\b/i;
+
+function deviceLang(language) {
+  return language === "en" ? "en-US" : language === "de" ? "de-DE" : (document.documentElement.lang || "de");
+}
+
+// Die Stimme des Geräts für Sprache und Art: { voice, matched }. matched = sie klingt erkennbar wie gewünscht.
+function pickDeviceVoice(language, gender) {
+  const short = deviceLang(language).slice(0, 2).toLowerCase();
+  const all = (window.speechSynthesis?.getVoices() || []).filter((v) => v.lang?.toLowerCase().startsWith(short));
+  const natural = all.filter((v) => !ROBOT_VOICES.test(v.name || ""));
+  const list = [...natural.filter((v) => v.localService), ...natural.filter((v) => !v.localService)];
+  const named = list.find((v) => DEVICE_VOICES[gender || "female"].test(v.name || ""));
+  return { voice: named || list[0] || all[0] || null, matched: !!named };
+}
+
+// Manche Browser laden die Stimmen erst nach einem Augenblick.
+function deviceVoicesReady() {
+  const synth = window.speechSynthesis;
+  if (!synth || synth.getVoices().length) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(done, 500);
+    synth.addEventListener?.("voiceschanged", done, { once: true });
+  });
+}
+
+// Spricht das Add-on (Home Assistant) oder das Gerät? Kann nur eine Seite die gewählte Art (weiblich/männlich), gewinnt sie.
+async function speakWithService(info) {
+  const gender = info.gender || "female";
+  const server = (info.genders || []).includes(gender);
+  if (info.speech !== "device" && server) return true;
+  await deviceVoicesReady();
+  const device = pickDeviceVoice(info.language, gender).matched;
+  if (info.speech !== "device") return !device;
+  // weiblich ist der Standard: ohne erkennbaren Namen bleibt es wie eingestellt bei der Stimme des Geräts
+  return gender === "male" && !device && server;
+}
+
+// Kurze Probe nach dem Wechsel in den Einstellungen; liefert false, wenn es die gewählte Stimme hier nicht gibt.
+let previewToken = 0;
+async function voicePreview() {
+  stopSpeaking();
+  voiceInfo = null;
+  const mine = ++previewToken;
+  const info = await voiceSettings();
+  const gender = info.gender || "female";
+  const service = await speakWithService(info);
+  const fits = gender === "female" || (service ? (info.genders || []).includes(gender) : pickDeviceVoice(info.language, gender).matched);
+  await createSpeaker(() => mine === previewToken, { sentences: 0, preview: true }).finish(tr("Hallo, so klinge ich, wenn ich mit dir spreche."));
+  return fits;
+}
+
+function speakDevice(text, alive, language, gender) {
   return new Promise((resolve) => {
     const synth = window.speechSynthesis;
     if (!synth || !alive()) { resolve(false); return; }
     synth.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = language === "en" ? "en-US" : language === "de" ? "de-DE" : (document.documentElement.lang || "de");
-    const voice = synth.getVoices().find((v) => v.lang?.toLowerCase().startsWith(utterance.lang.slice(0, 2).toLowerCase()) && v.localService) ||
-      synth.getVoices().find((v) => v.lang?.toLowerCase().startsWith(utterance.lang.slice(0, 2).toLowerCase()));
+    utterance.lang = deviceLang(language);
+    const { voice } = pickDeviceVoice(language, gender);
     if (voice) utterance.voice = voice;
     let done = false, started = false;
     const begun = Date.now();
@@ -803,7 +905,7 @@ const RING = {
 function startRing() {
   const canvas = $("voice-ring");
   const scale = Math.min(2, window.devicePixelRatio || 1);
-  const size = Math.round(Math.min(window.innerWidth - 24, window.innerHeight * 0.6, 480));
+  const size = Math.round(Math.min(window.innerWidth - 24, window.innerHeight * 0.5, 480)); // darunter muss die Antwort Platz haben
   canvas.width = canvas.height = Math.round(size * scale);
   canvas.style.width = canvas.style.height = `${size}px`;
   RING.w = canvas.width;

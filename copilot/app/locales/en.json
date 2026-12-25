@@ -513,7 +513,6 @@
  "Die Aufnahme ist zu lang.": "The recording is too long.",
  "Die Aufnahme konnte nicht gelesen werden.": "The recording could not be read.",
  "Die Aufnahme war zu kurz.": "The recording was too short.",
- "Die Sprachausgabe ist gerade nicht erreichbar.": "Speech output is not reachable right now.",
  "Die Sprachausgabe von Home Assistant antwortet nicht. Läuft das Add-on „Piper“?": "Home Assistant speech output is not responding. Is the “Piper” add-on running?",
  "Die Spracherkennung hat eine unlesbare Antwort geliefert.": "Speech recognition returned an unreadable answer.",
  "Die Spracherkennung ist gerade nicht erreichbar.": "Speech recognition is not reachable right now.",
@@ -930,5 +929,11 @@
  "Datei {path}: {old} → {new} Zeichen": "File {path}: {old} → {new} characters",
  "Es ändern sich nur die Zeilenenden.": "Only the line endings change.",
  "Dateien unter /local/ kann jeder ohne Anmeldung abrufen, der Home Assistant erreicht.": "Anyone who can reach Home Assistant can open files under /local/ without signing in.",
- "Dieser Code läuft im Browser der Personen, die ihn laden, mit ihrer Anmeldung bei Home Assistant.": "This code runs in the browser of whoever loads it, with their Home Assistant sign-in."
+ "Dieser Code läuft im Browser der Personen, die ihn laden, mit ihrer Anmeldung bei Home Assistant.": "This code runs in the browser of whoever loads it, with their Home Assistant sign-in.",
+ "Unbekannte Stimme": "Unknown voice",
+  "Das Live-Gespräch hat eine unlesbare Antwort geliefert.": "The live conversation returned an unreadable answer.",
+  "Das Live-Gespräch ist gerade nicht erreichbar.": "The live conversation is not reachable right now.",
+  "Das Live-Gespräch ist nicht eingeschaltet.": "The live conversation is not switched on.",
+  "Das Sprachfenster führt ein Live-Gespräch über OpenAI (Kosten je Minute).": "The voice window holds a live conversation through OpenAI (billed per minute).",
+  "Für das Live-Gespräch (`voice.live`) fehlt ein OpenAI-Schlüssel.": "The live conversation (`voice.live`) needs an OpenAI key."
 }

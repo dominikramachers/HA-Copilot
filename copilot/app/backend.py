@@ -17,13 +17,16 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Protocol
 
 from . import styles as stylelib
 from . import usage as usagelib
+from . import voice_brain
 from .i18n import language, tr
 from .attachments import Attachment, human_size, sweep_scratch, user_message, with_inline_text
 from .ha_tools import TOOL_NOTE, ToolError, ToolResult, ToolSpec
@@ -529,6 +532,7 @@ class ClaudeSdkBackend:
         self._work_dir = state_dir / "claude-work"
         for d in (self._config_dir, self._work_dir):
             d.mkdir(parents=True, exist_ok=True)
+        self.voice = voice_brain.Sessions(self._voice_client)
 
     def turn_limit(self) -> int:
         """Schritte je Antwort mit Werkzeugen; 0 = unbegrenzt."""
@@ -621,6 +625,157 @@ class ClaudeSdkBackend:
             )
 
         return create_sdk_mcp_server("ki", "1.0.0", [wrap(t) for t in tools])
+
+    def _voice_client(self, setup: voice_brain.Setup):
+        """Das Claude-Programm für eine Sprachsitzung: wenige Werkzeuge, alle sofort geladen, ohne vorheriges Nachdenken."""
+        from claude_agent_sdk import ClaudeSDKClient
+
+        options = self._options("low", model=setup.model, system=setup.system, tools=setup.tools or None, web=setup.web)
+        options.max_turns = voice_brain.TOOL_STEPS if setup.tools or setup.web else 1
+        # Ohne die Zusatzblöcke des Programms (Umgebung, Datum, Token-Stand): Sie kosten Zeit, und das Datum steht schon im Hinweis
+        options.env = {**options.env, "CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO": "1", "CLAUDE_CODE_DISABLE_CURRENT_DATE": "1",
+                       "CLAUDE_CODE_TOTAL_TOKENS_REMINDER": "off"}
+        if "haiku" in setup.model:  # nur das schnelle Modell lässt sich so einstellen, andere lehnen die Angabe ab
+            options.env["CLAUDE_CODE_EXTRA_BODY"] = '{"thinking":{"type":"disabled"}}'
+        return ClaudeSDKClient(options=options)
+
+    async def prepare_voice(self, key: str, setup: voice_brain.Setup, chat_id: str = "") -> None:
+        """Sitzung schon beim Öffnen des Sprachfensters starten; es wird noch nichts an Claude gesendet."""
+        running = self.voice.get(key)
+        if running is not None and running.busy.locked():
+            return
+        session = self.voice.open(key, setup, chat_id)
+        await asyncio.wait([session.ready])  # bricht nicht ab, falls die erste Nachricht die Sitzung schon ersetzt
+        if not session.ready.cancelled() and session.ready.exception() is not None:
+            self.voice.discard(key, session)
+            log.warning("Sprachsitzung konnte nicht vorbereitet werden", exc_info=session.ready.exception())
+
+    async def voice_stream(
+        self,
+        key: str,
+        setup: voice_brain.Setup,
+        history: list[dict],
+        message: str,
+        *,
+        chat_id: str,
+        question_id: int,
+        states: dict[str, str] | None = None,
+        at: object = None,
+        record: Callable[[dict], None] | None = None,
+        next_id: Callable[[], int] | None = None,
+        on_limit: Callable[[dict], None] | None = None,
+        keep: Callable[[], bool] = lambda: True,
+    ) -> AsyncIterator[str]:
+        """Wie ``stream``, aber in der offenen Sitzung der Person. ``history`` trägt die Kennungen der Nachrichten (``id``).
+
+        ``keep`` wird nach der Antwort gefragt: ``False`` (etwa nach gelesenen Webseiten) verwirft die Sitzung, damit fremde
+        Inhalte nicht in spätere Anfragen mitwandern."""
+        started = time.monotonic()
+        ids = {m["id"] for m in history if m.get("id") is not None}
+        session = self.voice.open(key, setup, chat_id, ids)
+        reused = session.turns > 0
+        done = False
+        got = False
+        new_turn = False
+        first: float | None = None
+        rounds = 0
+        error_code: str | None = None
+        rejected_until: int | None = None
+        searches = SearchTrace(record, next_id) if setup.web and record and next_id else None
+        try:
+            async with session.busy:
+                try:
+                    await asyncio.shield(session.ready)
+                    stream = session.run(user_message(self._voice_prompt(session, history, message, states, at)))
+                    from claude_agent_sdk import AssistantMessage, RateLimitEvent, ResultMessage, StreamEvent, UserMessage
+
+                    async for msg in stream:
+                        if isinstance(msg, StreamEvent):
+                            event = msg.event
+                            if event.get("type") == "message_start":
+                                rounds += 1
+                                new_turn = got
+                            elif event.get("type") == "content_block_delta":
+                                delta = event.get("delta") or {}
+                                if delta.get("type") == "text_delta" and delta.get("text"):
+                                    if first is None:
+                                        first = time.monotonic() - started
+                                    if new_turn:
+                                        new_turn = False
+                                        yield "\n\n"
+                                    got = True
+                                    yield delta["text"]
+                        elif isinstance(msg, AssistantMessage):
+                            error_code = msg.error or error_code
+                            if searches:
+                                searches.seen(msg.content)
+                        elif isinstance(msg, UserMessage):
+                            if searches and isinstance(msg.content, list):
+                                searches.seen(msg.content)
+                        elif isinstance(msg, RateLimitEvent):
+                            info = limit_info(msg.rate_limit_info)
+                            if info["status"] == "rejected" and info.get("resets_at"):
+                                rejected_until = info["resets_at"]
+                            if on_limit:
+                                with contextlib.suppress(Exception):
+                                    on_limit(info)
+                        elif isinstance(msg, ResultMessage):
+                            part, session.usage = voice_brain.usage_delta(session.usage, msg.model_usage)
+                            usagelib.report_claude(SimpleNamespace(model_usage=part, usage=msg.usage, total_cost_usd=None))
+                            if msg.is_error or error_code:
+                                log.warning("Claude-Fehler (Sprache): code=%s status=%s subtype=%s", error_code, msg.api_error_status, msg.subtype)
+                                raise BackendError(
+                                    map_error(error_code, msg.api_error_status, resets_at=rejected_until, model=setup.model,
+                                              subtype=msg.subtype, turns=voice_brain.TOOL_STEPS),
+                                    resets_at=rejected_until,
+                                )
+                    session.turns += 1
+                    session.chat_id = chat_id
+                    session.last_question = question_id
+                    session.states = states if states is not None else session.states
+                    session.used = time.monotonic()
+                    done = True
+                except (BackendError, asyncio.CancelledError):
+                    raise
+                except Exception as exc:
+                    log.exception("Sprachsitzung fehlgeschlagen")
+                    raise BackendError(tr("Die Verbindung zu Claude ist fehlgeschlagen.")) from exc
+        finally:
+            if searches:
+                searches.close()
+            # Abgebrochen oder fehlgeschlagen: In der Sitzung steht dann etwas, das der Chat nicht hat
+            if not done or not keep():
+                self.voice.discard(key, session)
+            else:
+                self.voice.release(key, session)
+            log.info(
+                "Sprachrunde: erstes Wort nach %s, fertig nach %.2f s, %d Modellrunden, %s Sitzung",
+                f"{first:.2f} s" if first is not None else "–", time.monotonic() - started, rounds,
+                "laufende" if reused else "neue",
+            )
+
+    @staticmethod
+    def _voice_prompt(session: voice_brain.Session, history: list[dict], message: str, states: dict[str, str] | None, at: object) -> list[str]:
+        """Die Textblöcke einer gesprochenen Nachricht: beim ersten Mal mit Verlauf, danach nur, was die Sitzung nicht kennt."""
+        at = at or datetime.now()
+        if session.turns == 0:
+            head = history[:1] if history and history[0]["role"] == "summary" else []
+            blocks = build_blocks(head + history[len(head):][-voice_brain.HISTORY_MESSAGES:], message, at=at)
+        else:
+            missed = [m for m in history if (m.get("id") or 0) > (session.last_question or 0)]
+            if missed and missed[0]["role"] == "assistant":
+                missed = missed[1:]  # die eigene letzte Antwort
+            blocks = []
+            if missed:
+                blocks.append(voice_brain.MISSED)
+                blocks += build_blocks(missed[-voice_brain.HISTORY_MESSAGES:], message, at=at)[1:]
+            else:
+                blocks += build_blocks([], message, at=at)[1:]
+        if states is not None:
+            block = voice_brain.snapshot_block(states, session.states if session.turns else None)
+            if block:
+                blocks.insert(len(blocks) - 1, block)
+        return blocks
 
     def sweep(self) -> int:
         """Zwischendateien des Claude-Programms aufräumen (Absicherung, es soll dort nichts liegen bleiben)."""

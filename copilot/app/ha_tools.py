@@ -62,6 +62,14 @@ DENIED_SERVICES = {
 DENIED_SERVICE_DOMAINS = {"hassio", "backup", "update", "hardware", "cloud"}
 # Dienste, die beliebigen Code oder Befehle auslösen können: nur mit Stufe write und immer mit Rückfrage.
 SENSITIVE_DOMAINS_ALWAYS = {"lock", "alarm_control_panel", "siren"}
+# Zustandsliste für die Sprachsitzung: diese Arten, in dieser Reihenfolge
+SNAPSHOT_DOMAINS = (
+    "light", "switch", "climate", "cover", "fan", "media_player", "vacuum", "humidifier", "water_heater", "scene", "script",
+    "input_boolean", "input_select", "input_number", "weather", "person", "lock", "alarm_control_panel", "todo", "timer",
+    "binary_sensor", "sensor",
+)
+SNAPSHOT_ENTITIES = 300
+SNAPSHOT_CHARS = 16_000
 CODE_DOMAINS = {"shell_command", "python_script", "pyscript", "rest_command", "command_line"}
 # Stufe execute darf nur diese Bereiche bedienen (alles andere erst mit write).
 EXECUTE_DOMAINS = {
@@ -404,6 +412,44 @@ class HaToolbox:
             }))
 
         return await self._run(tr("Überblick über Home Assistant"), "read", action)
+
+    async def snapshot(self, limit: int = SNAPSHOT_ENTITIES, chars: int = SNAPSHOT_CHARS) -> dict[str, str]:
+        """Zustände für die Sprachsitzung: eine Zeile je Entität, Schaltbares zuerst, Länge begrenzt.
+
+        Es gelten dieselben Grenzen wie bei den Werkzeugen (Leserecht, „nur für Assist freigegeben“)."""
+        self._need("read")
+        reg = await self._registries()
+        states = await self.ha.call({"type": "get_states"}) or []
+        exposed = await self._exposed_set()
+        rank = {domain: i for i, domain in enumerate(SNAPSHOT_DOMAINS)}
+        rows = []
+        for s in states:
+            eid = s.get("entity_id", "")
+            domain = _domain(eid)
+            if domain not in rank or (exposed is not None and eid not in exposed):
+                continue
+            info = reg["entities"].get(eid) or {}
+            attrs = s.get("attributes") or {}
+            name = " ".join(str(info.get("name") or attrs.get("friendly_name") or "").split())[:60]
+            state = " ".join(str(s.get("state", "")).split())[:40]
+            if attrs.get("unit_of_measurement"):
+                state += f" {str(attrs['unit_of_measurement'])[:12]}"
+            if domain == "climate" and attrs.get("current_temperature") is not None:
+                state += f", ist {attrs['current_temperature']}, soll {attrs.get('temperature')}"
+            elif domain == "light" and isinstance(attrs.get("brightness"), int):
+                state += f", {round(attrs['brightness'] * 100 / 255)} %"
+            elif domain == "cover" and attrs.get("current_position") is not None:
+                state += f", {attrs['current_position']} %"
+            area = str(info.get("area") or "")[:30]
+            rows.append((rank[domain], area == "" and domain == "sensor", eid, f"{eid} | {name} | {area} | {state}"))
+        out: dict[str, str] = {}
+        size = 0
+        for _, _, eid, line in sorted(rows):
+            if len(out) >= limit or size + len(line) > chars:
+                break
+            out[eid] = line
+            size += len(line) + 1
+        return out
 
     async def search_entities(self, args: dict) -> str:
         self._need("read")

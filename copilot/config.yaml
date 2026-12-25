@@ -79,8 +79,8 @@ options:
   voice:
     access_default: "off"
     browser_stt: true
+    live: false
     output: device
-    openai_voice: nova
     instructions: ""
     chat_days: 30
     openai_api_key: ""
@@ -164,8 +164,8 @@ schema:
   voice:
     access_default: list(on|off)?
     browser_stt: bool?
+    live: bool?
     output: list(device|service)?
-    openai_voice: list(alloy|ash|ballad|coral|echo|fable|nova|onyx|sage|shimmer|verse)?
     instructions: str?
     chat_days: int(0,365)?
     openai_api_key: password?

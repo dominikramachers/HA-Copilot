@@ -154,12 +154,12 @@ configuration:
       browser_stt:
         name: Spracherkennung des Browsers nutzen
         description: 'An (Standard): Ohne OpenAI-Schlüssel und ohne Spracherkennung in Home Assistant nutzt die App die kostenlose Spracherkennung des Browsers (Chrome, Edge, Safari; fehlt in Firefox). Der Ton geht dabei an Google bzw. Apple, nicht an dieses Add-on. Aus: dann geht Sprechen nur mit OpenAI-Schlüssel oder Home Assistant.'
+      live:
+        name: Live-Gespräch (OpenAI, kostet je Minute)
+        description: 'Aus (Standard). An: Das Sprachfenster führt ein durchgehendes Gespräch ohne Warten über GPT-Live von OpenAI; Geräte bedient weiterhin Claude mit denselben Sperren. Braucht einen OpenAI-Schlüssel. Kosten beim API-Konto: rund 0,05 US-Dollar je Minute, in Sprechpausen 0,02. Solange das Gespräch läuft, geht der Ton durchgehend an OpenAI.'
       output:
         name: Stimme
-        description: device (Standard) = die Antwort liest das Gerät vor, kostenlos. service = derselbe Dienst wie die Spracherkennung liest vor (OpenAI oder Home Assistant), klingt besser, kostet bei OpenAI wenige Cent.
-      openai_voice:
-        name: Stimme bei OpenAI
-        description: 'Gilt nur, wenn die Stimme von OpenAI kommt (Stimme: service und OpenAI-Schlüssel). Standard nova (weiblich). Weiblich klingen meist nova, shimmer, coral und sage; männlich echo, onyx und ash; alloy, fable, ballad und verse liegen dazwischen oder wirken je nach Satz anders. Zum Ausprobieren auf platform.openai.com/audio/playground.'
+        description: device (Standard) = die Antwort liest das Gerät vor. service = die Sprachausgabe von Home Assistant liest vor (zum Beispiel Piper), lokal und kostenlos. Weiblich oder männlich wählt jede Person in der App unter Einstellungen → Allgemein.
       instructions:
         name: Eigene Wünsche an die gesprochenen Antworten (optional)
         description: 'Ein bis drei Sätze, die die KI bei jeder gesprochenen Antwort zusätzlich beachtet, zum Beispiel „Nenne Räume immer beim Namen“ oder „Antworte in einem Satz“. Höchstens 600 Zeichen. Leer: nur die Grundregeln (kurz, wie man spricht, keine Gerätenamen).'
@@ -168,7 +168,7 @@ configuration:
         description: Sprachgespräche, die nicht in einem Chat begonnen wurden, stehen nicht in der Chatliste und werden nach so vielen Tagen gelöscht (Standard 30, 0 = behalten). Angeheftete bleiben.
       openai_api_key:
         name: OpenAI-Schlüssel nur für die Sprache (optional)
-        description: 'Schlüssel von platform.openai.com (API keys) für die Spracherkennung (und die Stimme bei output: service); wenige Cent pro Stunde Sprache, das API-Konto braucht eigenes Guthaben. Leer: es gilt der OpenAI-Schlüssel der Gruppe „Bilder“, und ist auch der leer, die Spracherkennung des Browsers. Aufnahmen gehen an OpenAI.'
+        description: 'Schlüssel von platform.openai.com (API keys) für die Spracherkennung; wenige Cent pro Stunde Sprache, das API-Konto braucht eigenes Guthaben. Leer: es gilt der OpenAI-Schlüssel der Gruppe „Bilder“, und ist auch der leer, die Spracherkennung des Browsers. Aufnahmen gehen an OpenAI.'
       openai_key_expires:
         name: OpenAI-Schlüssel (Sprache) läuft ab am
         description: Datum (JJJJ-MM-TT) für die Erinnerung in der App, nur für den eigenen Schlüssel dieser Gruppe. 30 Tage vorher erscheint ein Hinweis im Chat. Ohne eigenen Schlüssel gilt das Datum bei „Bilder“ (images.openai_key_expires).

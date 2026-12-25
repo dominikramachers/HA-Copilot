@@ -10207,6 +10207,42 @@ function defaultModelRow() {
   return row;
 }
 
+// Stimme beim Sprechen: weiblich (Standard) oder männlich; gilt für die Person auf jedem Gerät. Nach dem Wechsel gibt es eine Probe.
+function voiceGenderRow() {
+  const row = node("div", "set-row");
+  const text = node("div", "set-row-text");
+  const hint = node("span", "", tr("Gilt für dich auf jedem Gerät. Nach dem Antippen hörst du eine Probe."));
+  text.append(node("b", "", tr("Stimme beim Sprechen")), hint);
+  const seg = node("div", "seg");
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", tr("Stimme beim Sprechen"));
+  const current = () => state.me?.voice_gender || "female";
+  const draw = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === current())));
+  for (const [value, label] of [["female", tr("Weiblich")], ["male", tr("Männlich")]]) {
+    const b = node("button", "", label);
+    b.type = "button";
+    b.dataset.value = value;
+    b.addEventListener("click", async () => {
+      unlockAudio(); // noch während der Berührung, sonst bleibt die Probe auf dem Handy stumm
+      try {
+        if (value !== current()) {
+          await api("api/me/voice", { method: "PUT", body: JSON.stringify({ gender: value }) });
+          state.me.voice_gender = value;
+          draw();
+        }
+        const fits = await voicePreview();
+        hint.textContent = fits ? tr("Gilt für dich auf jedem Gerät. Nach dem Antippen hörst du eine Probe.") : tr("Auf diesem Gerät gibt es keine männliche Stimme. Du hörst deshalb die vorhandene.");
+      } catch {
+        toast(tr("Das hat nicht geklappt."));
+      }
+    });
+    seg.append(b);
+  }
+  draw();
+  row.append(text, seg);
+  return row;
+}
+
 function settingsGeneral(body) {
   const list = node("div", "set-rows");
   if (document.documentElement.dataset.themeSource !== "ha") list.append(themeRow());
@@ -10218,6 +10254,7 @@ function settingsGeneral(body) {
   lang.append(text, node("span", "set-value", kiLang === "en" ? "English" : "Deutsch"));
   list.append(lang);
   if ((state.me?.models?.length || 0) > 1) list.append(defaultModelRow());
+  if (state.me?.voice) list.append(voiceGenderRow());
   const who = node("div", "set-row");
   const whoText = node("div", "set-row-text");
   whoText.append(node("b", "", tr("Angemeldet als")), node("span", "", state.me?.label || ""));

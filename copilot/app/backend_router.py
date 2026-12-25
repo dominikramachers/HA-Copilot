@@ -45,6 +45,19 @@ class RouterBackend:
             return await backend.summarize(previous, messages, model=model, **options)
         return await backend.summarize(previous, messages)
 
+    @property
+    def voice_stream(self) -> Any:
+        """Offene Sprachsitzungen gibt es nur bei Claude (gesprochen antwortet immer Claude)."""
+        return getattr(self.claude, "voice_stream", None)
+
+    @property
+    def prepare_voice(self) -> Any:
+        return getattr(self.claude, "prepare_voice", None)
+
+    @property
+    def voice(self) -> Any:
+        return getattr(self.claude, "voice", None)
+
     def sweep(self) -> int:
         sweep = getattr(self.claude, "sweep", None)
         return sweep() if sweep else 0
