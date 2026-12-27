@@ -76,7 +76,7 @@ from . import plugins_github
 from . import package_catalog
 from . import memory_import as memlib
 from .context_tools import (
-    CONTENT_MAX, HOUSEHOLD_LIMIT, PERSON_LIMIT, PROJECT_LIMIT, RESERVED_TEXT, TOPIC_MAX, ContextToolbox, _RESERVED, _SECRET,
+    CONTENT_MAX, RESERVED_TEXT, TOPIC_MAX, ContextToolbox, _RESERVED, _SECRET,
 )
 from .context_tools import is_ai_note as context_is_ai_note
 from .ha_tools import HaToolbox, ToolError
@@ -2939,6 +2939,11 @@ def register_chat_routes(
 
     # --------------------------------------------------------------- Gedächtnis
 
+    def memory_free(scope: str, profile_id: str) -> int | None:
+        """Wie viele neue Einträge noch passen; ``None`` = unbegrenzt (``chat.memory_max_entries`` unter 1)."""
+        limit = settings.memory_max_entries
+        return None if limit <= 0 else max(0, limit - store.memory_count(scope, profile_id))
+
     def memory_enabled_or_404() -> None:
         if not settings.memory_enabled:
             raise HTTPException(status_code=404, detail=tr("Nicht verfügbar"))
@@ -3001,8 +3006,9 @@ def register_chat_routes(
 
     def memory_put(profile: Profile, scope: str, project_id: str, topic: str, content: str, origin: str) -> dict:
         if scope == "project":
-            if store.project_memory_get(profile.id, project_id, topic) is None and store.project_memory_count(profile.id, project_id) >= PROJECT_LIMIT:
-                raise HTTPException(status_code=422, detail=tr("Das Projektgedächtnis ist voll ({n} Einträge).", n=PROJECT_LIMIT))
+            limit = settings.memory_max_entries
+            if limit > 0 and store.project_memory_get(profile.id, project_id, topic) is None and store.project_memory_count(profile.id, project_id) >= limit:
+                raise HTTPException(status_code=422, detail=tr("Das Projektgedächtnis ist voll ({n} Einträge).", n=limit))
             return store.project_memory_save(profile.id, project_id, topic, content, profile.id, origin) or {}
         return store.memory_save(scope, profile.id, topic, content, profile.id, origin)
 
@@ -3079,9 +3085,9 @@ def register_chat_routes(
             "skipped": [*skipped, *found["skipped"]][:memlib.MAX_SKIPPED],
             "current_instructions": store.profile_instructions(profile.id),
             "instructions_max": INSTRUCTIONS_MAX,
-            "free": {
-                "person": max(0, PERSON_LIMIT - store.memory_count("person", profile.id)),
-                "household": max(0, HOUSEHOLD_LIMIT - store.memory_count("household")),
+            "free": {  # None = unbegrenzt
+                "person": memory_free("person", profile.id),
+                "household": memory_free("household", profile.id),
             },
             "household_write": household_writable(profile),
         }
@@ -3106,8 +3112,8 @@ def register_chat_routes(
                     status_code=422,
                     detail=tr("Die Anweisungen wären zu lang (höchstens {n} Zeichen). Kürze sie oder ersetze die bisherigen.", n=INSTRUCTIONS_MAX),
                 )
-        limit = HOUSEHOLD_LIMIT if body.scope == "household" else PERSON_LIMIT
-        free = limit - store.memory_count(body.scope, profile.id)
+        limit = settings.memory_max_entries
+        free = memory_free(body.scope, profile.id)
         saved = replaced = 0
         skipped: list[dict] = []
         for entry in body.entries:
@@ -3126,7 +3132,7 @@ def register_chat_routes(
                 exists = store.memory_has_topic(body.scope, profile.id, topic)
                 if exists and not entry.replace:
                     reason = tr("gibt es schon")
-                elif not exists and free <= 0:
+                elif not exists and free is not None and free <= 0:
                     reason = tr("Gedächtnis ist voll ({n} Einträge)", n=limit)
                 else:
                     store.memory_save(body.scope, profile.id, topic, content, profile.id, "import")
@@ -3134,7 +3140,7 @@ def register_chat_routes(
                         replaced += 1
                     else:
                         saved += 1
-                        free -= 1
+                        free = None if free is None else free - 1
             if reason:
                 skipped.append({"name": topic[:TOPIC_MAX] or "?", "reason": reason})
         if text:
@@ -3672,7 +3678,7 @@ def register_chat_routes(
             project_id=store.chat_project_id(profile.id, chat_id),
             chat_id=chat_id,
             memory_enabled=settings.memory_enabled and not incognito,  # Inkognito: weder lesen noch schreiben, auch nicht Haushalt und Projekt
-            household_write=household_writable(profile),
+            household_write=household_writable(profile), memory_max=settings.memory_max_entries,
             force_confirm=bool(foreign_files) or imported,
             ask=ask_memory, ask_skill=ask_skill, skills_write=not incognito, record=run.push, next_id=run.next_tool_id,
             ask_schedule=ask_schedule,

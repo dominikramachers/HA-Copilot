@@ -1,6 +1,16 @@
 [
   {
     "de": {
+      "title": "Merken ohne Nachfragen",
+      "text": "Ich pflege dein Gedächtnis jetzt selbst und ohne Obergrenze, mit „Rückgängig“ unter der Antwort. Warte ich auf deine Freigabe, siehst du 🟡 im Tab."
+    },
+    "en": {
+      "title": "I remember without asking",
+      "text": "I now keep your memory on my own, with no entry limit and with “Undo” below my answer. When I wait for your approval, the tab shows 🟡."
+    }
+  },
+  {
+    "de": {
       "title": "Live-Gespräch ohne „Moment“",
       "text": "Ich sage im Live-Gespräch nicht mehr ständig „Alles klar, Moment“. Und ich lege zuverlässig auf: bei Ruhe, oder wenn du mich in den Hintergrund schickst."
     },

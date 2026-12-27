@@ -142,6 +142,7 @@ class Settings:
     ha_access_via_domain: bool = True  # fest: Rechtestufen gelten auch bei Anmeldung über die Domain
     # Gedächtnis der KI (Haushalt und je Person)
     memory_enabled: bool = True
+    memory_max_entries: int = -1  # Einträge je Gedächtnis (Person, Haushalt, Projekt); -1 oder 0 = unbegrenzt
     memory_household_writers: str = "all"  # fest: jeder darf das Haushaltsgedächtnis ändern (ha_write = nur Stufe write, nur noch in Tests)
     ha_scan_days: int = 7  # fest: Überblick über Home Assistant beim ersten Start und dann alle 7 Tage einlesen (Knopf im Gedächtnis-Dialog)
     # GitHub: keine Einstellung nötig; jede Person verbindet ihr eigenes Konto (alte Optionen github_access* werden ignoriert)
@@ -494,7 +495,7 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         raise ConfigError("ha_access_default muss none, read, execute oder write sein")
     chat = _group(
         raw, "chat",
-        "model, max_turns, memory_enabled, schedules_enabled, incognito_enabled, sharing, research_enabled, research_daily_limit, files_enabled, connector_access_default, "
+        "model, max_turns, memory_enabled, memory_max_entries, schedules_enabled, incognito_enabled, sharing, research_enabled, research_daily_limit, files_enabled, connector_access_default, "
         "openai_enabled, openai_api_key, openai_key_expires, openai_models, openai_limit_month, usd_eur_rate, claude_models",
     )
     claude_models_raw = chat.get("claude_models")
@@ -538,6 +539,14 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         raise ConfigError("chat.max_turns muss eine Zahl von 0 bis 1000 sein (Schritte je Antwort, 0 = unbegrenzt)") from None
     if not 0 <= max_turns <= 1000:
         raise ConfigError("chat.max_turns muss eine Zahl von 0 bis 1000 sein (Schritte je Antwort, 0 = unbegrenzt)")
+    memory_max_error = "chat.memory_max_entries muss eine Zahl von -1 bis 100000 sein (Einträge je Gedächtnis, -1 = unbegrenzt)"
+    try:
+        memory_max_raw = chat.get("memory_max_entries")
+        memory_max_entries = -1 if memory_max_raw is None or memory_max_raw == "" else int(memory_max_raw)
+    except (TypeError, ValueError):
+        raise ConfigError(memory_max_error) from None
+    if not -1 <= memory_max_entries <= 100000:
+        raise ConfigError(memory_max_error)
     images = _group(raw, "images", "openai_api_key, google_api_key, openai_key_expires, google_key_expires, provider, limit_month, keep_days")
     sharing = str(chat.get("sharing") or "instance").strip().lower()
     if sharing not in SHARING_MODES:
@@ -722,6 +731,7 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         ha_access_default=ha_access_default,
         ha_limit_to_exposed=bool(raw.get("ha_limit_to_exposed", True)),
         memory_enabled=bool(chat.get("memory_enabled", True)),
+        memory_max_entries=memory_max_entries,
         connector_access_default=connector_access_default,
         files_enabled=bool(chat.get("files_enabled", True)),
         openai_api_key=str(images.get("openai_api_key") or "").strip(),

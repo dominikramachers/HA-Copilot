@@ -323,11 +323,10 @@ def test_ai_cannot_write_or_remove_overview_topics(store):
 
 
 def test_household_limit_ignores_overview_entries(store):
-    from app.context_tools import HOUSEHOLD_LIMIT
-
     seeded(store)
-    for i in range(HOUSEHOLD_LIMIT):
+    for i in range(3):
         store.memory_save("household", "", f"Thema {i}", "Inhalt", "dora")
     box = toolbox(store)
+    box.memory_max = 3
     with pytest.raises(ToolError, match="voll"):
         run(handler(box, "memory_save")({"scope": "household", "topic": "Noch eins", "content": "Inhalt"}))

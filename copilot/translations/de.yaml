@@ -74,6 +74,9 @@ configuration:
       memory_enabled:
         name: Gedächtnis der KI
         description: 'An (Standard): Die KI merkt sich Fakten selbstständig, für den ganzen Haushalt und getrennt für jede Person. Jeder kann die Einträge im Chat unter „Gedächtnis“ ansehen, ändern und löschen. Aus: kein Gedächtnis.'
+      memory_max_entries:
+        name: Einträge im Gedächtnis (-1 = unbegrenzt)
+        description: 'Höchstzahl der Einträge je Gedächtnis: je Person, für den Haushalt und je Projekt. -1 (Standard) oder 0 = unbegrenzt. Ist eine Zahl eingetragen und erreicht, kann nichts Neues gespeichert werden, bis Einträge gelöscht oder zusammengefasst sind; vorhandene Einträge bleiben und lassen sich weiter ändern.'
       schedules_enabled:
         name: Geplante Aufgaben erlauben
         description: 'An (Standard): Menüpunkt „Geplant“, in dem die KI zu festen Zeiten Aufgaben erledigt (nur lesend, ohne Rückfragen). Aus: keine geplanten Aufgaben, bestehende ruhen. Geplante Läufe verbrauchen Kontingent deines Abos.'

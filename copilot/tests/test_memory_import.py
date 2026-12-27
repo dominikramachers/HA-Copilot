@@ -8,7 +8,7 @@ import pytest
 
 from app import memory_import as mi
 from app.backend import SYSTEM_PROMPT, compose_system
-from app.context_tools import CONTENT_MAX, PERSON_LIMIT
+from app.context_tools import CONTENT_MAX
 from app.db import INSTRUCTIONS_MAX
 from tests.conftest import ADM01, DORA, as_user
 
@@ -132,7 +132,7 @@ def test_preview_does_not_save_and_flags_existing(client):
     heizung = next(e for e in body["entries"] if e["topic"] == "Heizung")
     assert heizung["exists"]["person"] is True and heizung["exists"]["household"] is False
     assert body["instructions"]["text"].startswith("- Antworte kurz")
-    assert body["free"]["person"] == PERSON_LIMIT - 1 and body["household_write"] is True
+    assert body["free"] == {"person": None, "household": None} and body["household_write"] is True
     mine = client.get("/api/memory", headers=as_user(DORA)).json()
     assert [m["topic"] for m in mine["person"]] == ["heizung"] and mine["instructions"] == ""
 
@@ -175,17 +175,35 @@ def test_commit_saves_replaces_and_skips(client):
     assert client.get("/api/memory", headers=as_user(ADM01)).json()["person"] == []  # fremde Person sieht nichts
 
 
-def test_commit_respects_limit_and_household_rights(client, store):
+def test_commit_is_unlimited_and_respects_household_rights(client, store):
     write = as_user(DORA, True)
-    for i in range(PERSON_LIMIT - 1):
+    for i in range(120):
         store.memory_save("person", "dora", f"Thema {i}", "Inhalt", "dora")
     entries = [{"topic": "Eins", "content": "aaa"}, {"topic": "Zwei", "content": "bbb"}]
     result = client.post("/api/memory/import", json={"entries": entries}, headers=write).json()
-    assert result["saved"] == 1 and result["skipped"][0]["name"] == "Zwei" and "voll" in result["skipped"][0]["reason"]
+    assert result["saved"] == 2 and result["skipped"] == []
     # Haushalt: nur mit Schreibrecht
     ok = client.post("/api/memory/import", json={"scope": "household", "entries": [{"topic": "Müll", "content": "Dienstag"}]}, headers=write)
     assert ok.status_code == 200 and ok.json()["saved"] == 1
     assert [m["topic"] for m in client.get("/api/memory", headers=as_user(ADM01)).json()["household"]] == ["Müll"]
+
+
+def test_configured_limit_applies_to_preview_and_commit(store):
+    from fastapi.testclient import TestClient
+
+    from app.config import parse_settings
+    from app.main import build_ingress_app
+    from tests.conftest import RAW, FakeBackend
+
+    settings = parse_settings({**RAW, "chat": {"memory_max_entries": 2}}, frozenset({"testclient"}))
+    assert settings.memory_max_entries == 2
+    write = as_user(DORA, True)
+    with TestClient(build_ingress_app(settings, store, FakeBackend())) as client:
+        store.memory_save("person", "dora", "Alt", "Inhalt", "dora")
+        assert preview(client).json()["free"]["person"] == 1
+        entries = [{"topic": "Eins", "content": "aaa"}, {"topic": "Zwei", "content": "bbb"}]
+        result = client.post("/api/memory/import", json={"entries": entries}, headers=write).json()
+        assert result["saved"] == 1 and result["skipped"][0]["name"] == "Zwei" and "voll" in result["skipped"][0]["reason"]
 
 
 def test_commit_household_denied_without_write_right(store):
