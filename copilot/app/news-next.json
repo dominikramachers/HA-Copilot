@@ -1,6 +1,16 @@
 [
   {
     "de": {
+      "title": "Mehr Dienste lassen sich verbinden",
+      "text": "Manche Dienste ließen sich nicht verbinden, obwohl alles richtig eingetragen war. Das klappt jetzt, zum Beispiel mit Cloudflare."
+    },
+    "en": {
+      "title": "More services can be connected",
+      "text": "Some services could not be connected even though everything was entered correctly. That works now, for example with Cloudflare."
+    }
+  },
+  {
+    "de": {
       "title": "Merken ohne Nachfragen",
       "text": "Ich pflege dein Gedächtnis jetzt selbst und ohne Obergrenze, mit „Rückgängig“ unter der Antwort. Warte ich auf deine Freigabe, siehst du 🟡 im Tab."
     },

@@ -105,7 +105,11 @@ class McpClient:
                         raise McpError(tr("Die Antwort des Servers ist zu groß."))
                     chunks.append(chunk)
                 body = b"".join(chunks)
-                result = httpx.Response(response.status_code, headers=response.headers, content=body, request=response.request)
+                # ``aiter_bytes`` hat schon entpackt: Mit diesen Headern würde httpx ein zweites Mal entpacken (DecodingError).
+                plain = httpx.Headers(response.headers)
+                plain.pop("content-encoding", None)
+                plain.pop("content-length", None)
+                result = httpx.Response(response.status_code, headers=plain, content=body, request=response.request)
         except httpx.TimeoutException:
             raise McpError(tr("Der Server hat nicht rechtzeitig geantwortet.")) from None
         except httpx.HTTPError as exc:
