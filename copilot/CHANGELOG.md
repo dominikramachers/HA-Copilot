@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.71.1
 
 - **Gedächtnis ohne Genehmigung.** Persönliche Einträge und das Projektgedächtnis speichert, ändert und löscht die KI ohne Rückfrage, auch nach Datei-Anhängen, Webseiten oder Home-Assistant-Daten. Die Änderung steht wie bisher unter der Antwort mit „Rückgängig“. Der Haushalt, den alle lesen, fragt nach fremden Inhalten weiterhin.
 - **Gedächtnis ohne Obergrenze.** Statt 100 Einträgen je Person, 150 im Haushalt und 60 je Projekt ist die Anzahl unbegrenzt. Neue Option `chat.memory_max_entries` (Standard -1 = unbegrenzt) zum Begrenzen. `memory_list` kann jetzt mit Suchwörtern filtern, damit auch bei vielen Einträgen alle erreichbar bleiben.
