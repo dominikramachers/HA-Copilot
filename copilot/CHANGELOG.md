@@ -1,5 +1,16 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Gedächtnis ohne Genehmigung.** Persönliche Einträge und das Projektgedächtnis speichert, ändert und löscht die KI ohne Rückfrage, auch nach Datei-Anhängen, Webseiten oder Home-Assistant-Daten. Die Änderung steht wie bisher unter der Antwort mit „Rückgängig“. Der Haushalt, den alle lesen, fragt nach fremden Inhalten weiterhin.
+- **Gedächtnis ohne Obergrenze.** Statt 100 Einträgen je Person, 150 im Haushalt und 60 je Projekt ist die Anzahl unbegrenzt. Neue Option `chat.memory_max_entries` (Standard -1 = unbegrenzt) zum Begrenzen. `memory_list` kann jetzt mit Suchwörtern filtern, damit auch bei vielen Einträgen alle erreichbar bleiben.
+- **Gelbes Zeichen im Tab.** Wartet ein Chat auf eine Genehmigung oder Rückfrage, beginnt der Tab-Titel mit 🟡, auch bei verdecktem Tab, solange dort eine Antwort entsteht. Ein verdeckter Tab zeigt damit auch den Punkt für fertige Antworten zuverlässiger.
+- **Live-Gespräch: keine Zwischenansage mehr.** „Alles klar, Moment“ vor fast jedem Befehl entfällt: Die Oberfläche bestellt die automatische Ansage von GPT-Live ab (`session.thinking.append` ohne Text), und die Anweisung erlaubt kein „Moment“ mehr. Dauert ein Auftrag länger als 6 Sekunden, sagt die Stimme einmal „Ich bin noch dran.“
+- **Live-Gespräch: Ende abgesichert und im Protokoll.** Bisher beendete nur der Browser die Sitzung bei OpenAI, ohne Bestätigung und ohne Spur im Add-on. Jetzt wartet die Oberfläche auf `session.closed` und meldet das Ende (`POST /api/voice/live/end`); ohne Bestätigung legt das Add-on selbst auf (`POST /v1/live/sessions/{id}/hangup`). Ein Wächter legt auch auf, wenn sich die Oberfläche 35 Sekunden nicht meldet (`/api/voice/live/alive`), und beim Herunterfahren. Das Protokoll nennt Dauer, Grund und, wenn OpenAI sie liefert, die Sprachzeit.
+- **Live-Gespräch endet auch im Hintergrund** (Bildschirm aus, andere App) und beim Abbruch während des Verbindens. Mitgehörtes (Fernseher, Unterhaltung) hält es nicht mehr offen: Maßgeblich sind Antworten und Aufträge.
+- **Konnektoren: kein DecodingError mehr.** Manche Dienste (z. B. Cloudflare) ließen sich mit „Keine Verbindung zum Server (DecodingError)“ nicht verbinden, weil komprimierte Antworten zweimal entpackt wurden. Behoben für die Verbindung und für die OAuth-Anmeldung.
+- **HTML-Vorschau ohne Umweg über den Server** (CodeQL `py/reflective-xss`). Bisher wurde das HTML hochgeladen und unter `/preview/{id}` wieder ausgeliefert, abgeschottet per `sandbox`. Jetzt liefert das Add-on nur noch die feste Seite `/preview-frame`, und der Text geht im Browser per `postMessage` hinein; `POST /api/previews` entfällt. Die Regeln der Abschottung sind unverändert. Die Grenze von 150 000 Zeichen und das Ablaufen nach einer Stunde fallen damit weg.
+
 ## 0.71.0
 
 Sprechen wird deutlich schneller, und jede Person wählt eine weibliche oder männliche Stimme. Dazu: Bildschirmfotos als Miniatur, Entwürfe je Chat, weniger und geräteübergreifende Freigaben, Code-Sandbox, besseres Gedächtnis, weniger Verbrauch und Sicherheitsfixes.

@@ -941,10 +941,36 @@ function syncSharedNav() {
   if (button) button.hidden = !canShare();
 }
 
-// Ein Punkt vor dem Namen im Tab-Titel zeigt ungelesene Chats auch dann, wenn der Tab im Hintergrund liegt.
-function syncBadge() {
+// Ein Zeichen vor dem Namen im Tab-Titel, auch wenn der Tab im Hintergrund liegt: Gelb = eine Rückfrage wartet, Punkt = ungelesen.
+function syncBadge(chats = state.chats) {
   const base = state.me?.app_name || "HA Copilot";
-  document.title = (state.chats.some((c) => c.unread) ? "● " : "") + base;
+  const asking = chats.some((c) => c.needs_approval) || !!state.streaming?.cards?.size; // cards: auch im Inkognito-Chat
+  document.title = (asking ? "🟡 " : chats.some((c) => c.unread) ? "● " : "") + base;
+}
+
+// Eine Rückfrage in der laufenden Antwort ist aufgegangen oder beantwortet: Seitenleiste und Tab-Titel sofort nachziehen.
+function noteAsk(run) {
+  const chat = state.chats.find((c) => c.id === run.chatId);
+  if (chat && !!chat.needs_approval !== !!run.cards.size) {
+    chat.needs_approval = !!run.cards.size;
+    renderSide();
+  }
+  syncBadge();
+}
+
+// Tab im Hintergrund: Solange eine Antwort entsteht, alle 10 Sekunden nur für den Tab-Titel nachsehen (Rückfrage, fertig).
+// Läuft nichts mehr, wird nicht weiter gefragt, damit ein liegengebliebener Tab die Anmeldung nicht endlos verlängert.
+const tabWatch = { at: 0, busy: null };
+async function watchTab() {
+  const busy = tabWatch.busy ?? (!!state.streaming || Object.keys(live).length > 0 || state.chats.some((c) => c.running));
+  if (!busy || Date.now() - tabWatch.at < 10000) return;
+  tabWatch.at = Date.now();
+  try {
+    const chats = await api("api/chats");
+    if (!document.hidden) return; // inzwischen wieder sichtbar: dann lädt die Oberfläche selbst
+    tabWatch.busy = chats.some((c) => c.running);
+    syncBadge(chats);
+  } catch { /* nächster Durchlauf */ }
 }
 
 // Chat gilt als gelesen, sobald er angezeigt wurde (lokal sofort, dann auf dem Server; bei Fehler zurück).
@@ -1098,7 +1124,10 @@ async function returnToWaiting() {
 }
 
 async function pollRunning() {
-  if (polling || !state.me || sheetDone || pop) return;
+  if (!state.me) return;
+  if (document.hidden) watchTab(); // auch bei offenem Menü oder Fenster: ändert nur den Titel
+  else { tabWatch.busy = null; tabWatch.at = 0; }
+  if (polling || sheetDone || pop) return;
   if (state.view === "schedules" && state.schedules.some((t) => t.running)) loadSchedules().catch(() => {});
   if (document.hidden) return;
   polling = true;
@@ -2294,8 +2323,9 @@ function memoryImportReview(body, found, back) {
       if (r.box.checked) { chosen += 1; if (!exists) fresh += 1; }
     }
     const free = found.free[scope];
-    warn.hidden = fresh <= free;
-    warn.textContent = fresh > free ? tr("Im Gedächtnis ist nur noch Platz für {0} neue Einträge. Der Rest wird übersprungen.", free) : "";
+    const full = free !== null && fresh > free; // null = unbegrenzt
+    warn.hidden = !full;
+    warn.textContent = full ? tr("Im Gedächtnis ist nur noch Platz für {0} neue Einträge. Der Rest wird übersprungen.", free) : "";
     const instr = useInstructions && useInstructions.checked ? 1 : 0;
     submit.disabled = chosen + instr === 0;
     submit.textContent = chosen ? tr("{0} übernehmen", chosen + (instr ? 1 : 0)) : tr("Übernehmen");
@@ -4919,28 +4949,37 @@ function toolIcon(button, name, label) {
   button.setAttribute("aria-label", label);
 }
 
-async function togglePreview(anchor, button, html) {
+// HTML aus Antworten läuft in einer festen, abgeschotteten Rahmenseite (preview-frame). Der Text geht erst hier im
+// Browser per postMessage hinein; der Server bekommt ihn dafür nicht und gibt ihn nie als Seite zurück.
+const previewPages = new WeakMap(); // Rahmen -> HTML
+window.addEventListener("message", (event) => {
+  if (event.data?.type !== "preview-ready") return;
+  for (const frame of document.querySelectorAll("iframe[data-preview]")) {
+    if (frame.contentWindow === event.source) frame.contentWindow.postMessage({ type: "render", html: previewPages.get(frame) }, "*");
+  }
+});
+
+function previewFrame(html, title) {
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.dataset.preview = "1";
+  frame.title = title;
+  previewPages.set(frame, html);
+  frame.src = "preview-frame";
+  return frame;
+}
+
+function togglePreview(anchor, button, html) {
   const open = anchor.nextElementSibling?.classList.contains("preview") ? anchor.nextElementSibling : null;
   if (open) { open.remove(); toolIcon(button, "eye", tr("Vorschau")); return; }
-  let id;
-  try {
-    id = (await api("api/previews", { method: "POST", body: JSON.stringify({ html }) })).id;
-  } catch {
-    toast(tr("Die Vorschau konnte nicht erstellt werden (zu groß?)."));
-    return;
-  }
   const box = node("div", "preview");
   const bar = node("div", "preview-bar");
   const full = node("button", "", tr("Vollbild"));
   full.type = "button";
   full.addEventListener("click", () => { box.classList.toggle("full"); full.textContent = box.classList.contains("full") ? tr("Schließen") : tr("Vollbild"); });
   bar.append(node("span", "", tr("Vorschau (ohne Netzwerkzugriff)")), full);
-  const frame = document.createElement("iframe");
-  frame.setAttribute("sandbox", "allow-scripts");
-  frame.setAttribute("referrerpolicy", "no-referrer");
-  frame.title = tr("Vorschau");
-  frame.src = `preview/${encodeURIComponent(id)}`;
-  box.append(bar, frame);
+  box.append(bar, previewFrame(html, tr("Vorschau")));
   anchor.after(box);
   toolIcon(button, "eyeOff", tr("Schließen"));
   box.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -5742,14 +5781,7 @@ async function exportMermaid(data, anchor) {
 function artifactPreview(data) {
   const wrap = node("div", "art-preview");
   if (data.kind === "html") {
-    const frame = document.createElement("iframe");
-    frame.setAttribute("sandbox", "allow-scripts");
-    frame.setAttribute("referrerpolicy", "no-referrer");
-    frame.title = data.title;
-    api("api/previews", { method: "POST", body: JSON.stringify({ html: data.content }) })
-      .then((r) => { frame.src = `preview/${encodeURIComponent(r.id)}`; })
-      .catch(() => wrap.replaceChildren(node("p", "mem-empty", tr("Die Vorschau konnte nicht erstellt werden (zu groß?)."))));
-    wrap.append(frame, node("p", "art-note", tr("Vorschau ohne Netzwerkzugriff")));
+    wrap.append(previewFrame(data.content, data.title), node("p", "art-note", tr("Vorschau ohne Netzwerkzugriff")));
   } else if (data.kind === "mermaid") {
     wrap.classList.add("art-mermaid");
     wrap.append(mermaidFrame(data), node("p", "art-note", tr("Gezeichnet im Browser, ohne Netzwerkzugriff")));
@@ -7500,19 +7532,21 @@ async function consume(response, run, bubble) {
           }
         }
       } else if (ev.type === "approval") {
-        if (!run.detached) { build(); const card = approvalCard(run.chatId, ev); cards.set(ev.id, card); $("dock-asks").append(card); syncDock(); }
+        if (!run.detached) { build(); const card = approvalCard(run.chatId, ev); cards.set(ev.id, card); $("dock-asks").append(card); syncDock(); noteAsk(run); }
       } else if (ev.type === "approval_done") {
         cards.get(ev.id)?.remove();
         cards.delete(ev.id);
         syncDock();
+        if (!run.detached) noteAsk(run);
       } else if (ev.type === "question") {
-        if (!run.detached) { build(); const card = questionCard(run.chatId, ev); cards.set(ev.id, card); $("dock-asks").append(card); syncDock(); setAsking(card); }
+        if (!run.detached) { build(); const card = questionCard(run.chatId, ev); cards.set(ev.id, card); $("dock-asks").append(card); syncDock(); setAsking(card); noteAsk(run); }
       } else if (ev.type === "question_done") {
         const card = cards.get(ev.id);
         card?.remove();
         cards.delete(ev.id);
         if (card && state.asking === card) setAsking([...cards.values()].findLast((c) => c.answerDirect) || null);
         syncDock();
+        if (!run.detached) noteAsk(run);
       } else if (ev.type === "compacted") {
         out.compacted = true;
       } else if (ev.type === "error") {

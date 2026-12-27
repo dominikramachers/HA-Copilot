@@ -8,7 +8,12 @@ ausschließlich die unten genannten Ereignisse senden. Der Ton läuft direkt zwi
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from urllib.parse import quote
 
 import httpx
 
@@ -23,6 +28,9 @@ VOICES = {"de": {"female": "nuri", "male": "flitz"}, "en": {"female": "marin", "
 STANDBY_SECONDS = 10      # nach so viel Stille rechnet OpenAI den günstigeren Bereitschaftstarif
 CLOSE_SECONDS = 45        # so lange nichts gesagt: die Oberfläche beendet das Gespräch
 MAX_SECONDS = 15 * 60     # längstes Gespräch am Stück
+ALIVE_SECONDS = 10        # so oft meldet sich die offene Oberfläche
+SILENT_SECONDS = 35       # so lange keine Meldung: das Add-on legt bei OpenAI auf
+ACK_DELAY_MS = 800        # Zeit für die Oberfläche, die automatische Zwischenansage von OpenAI abzubestellen
 MAX_SDP = 100_000
 # Was der Browser über den Datenkanal senden darf: Ergebnisse melden, stumm schalten, beenden. Keine neuen Anweisungen.
 CLIENT_EVENTS = (
@@ -49,8 +57,10 @@ def instructions(app_name: str, person: str, language: str, gender: str, extra: 
         "Du selbst kannst keine Geräte bedienen und weißt nichts über ihren Zustand. Gib deshalb alles weiter "
         "(delegieren), was das Zuhause, Geräte, Werte, Räume, Termine, Erinnerungen, Gemerktes, Aktuelles, Rechnen mit "
         "Werten oder Nachschlagen betrifft, und warte auf das Ergebnis. Behaupte nie, etwas sei erledigt, und nenne nie "
-        "einen Wert, bevor das Ergebnis da ist. Während du wartest, sag höchstens ein kurzes „Moment“. Nur Begrüßungen "
-        "und reine Plauderei beantwortest du selbst.\n"
+        "einen Wert, bevor das Ergebnis da ist.\n"
+        "Gibst du etwas weiter, sag dazu nichts: keine Bestätigung und keine Ankündigung wie „Alles klar“, „Moment“ oder "
+        "„Ich schaue nach“. Bleib still und sprich erst, wenn das Ergebnis da ist. Nur Begrüßungen und reine Plauderei "
+        "beantwortest du selbst.\n"
         "Das Ergebnis gibst du sinngemäß und knapp wieder, ohne etwas hinzuzuerfinden und ohne Gerätekennungen.\n"
         "Schlösser, Türen, Tore und Alarmanlagen gehen nicht per Sprache, nur getippt im Chat.\n"
         "Gespräche, die offensichtlich nicht dir gelten, und Ton aus Fernseher oder Radio beantwortest du nicht und "
@@ -66,7 +76,7 @@ def session_config(app_name: str, person: str, language: str, gender: str, extra
         "model": MODEL,
         "instructions": instructions(app_name, person, language, gender, extra),
         "audio": {"output": {"voice": voice_name(language, gender)}},
-        "delegation": {"type": "client", "acknowledgement_delay_ms": 600},
+        "delegation": {"type": "client", "acknowledgement_delay_ms": ACK_DELAY_MS},
         "wake_policy": {"type": "speech"},
         "idle_timeout_s": STANDBY_SECONDS,
         "store": False,
@@ -95,3 +105,88 @@ async def create_session(key: str, config: dict, sdp: str, transport: httpx.Asyn
         return str(data["session"]["id"]), str(data["transport"]["sdp"])
     except (ValueError, KeyError, TypeError):
         raise VoiceError(tr("Das Live-Gespräch hat eine unlesbare Antwort geliefert.")) from None
+
+
+@dataclass
+class OpenSession:
+    profile_id: str
+    started: float
+    seen: float
+
+
+class LiveSessions:
+    """Offene Live-Gespräche. OpenAI rechnet nach Dauer, deshalb verlässt sich das Add-on nicht allein auf den Browser.
+
+    Die Oberfläche meldet sich regelmäßig und sagt Bescheid, wenn sie beendet. Bleibt die Meldung aus, ist das Gespräch zu
+    lang oder fährt das Add-on herunter, legt das Add-on selbst bei OpenAI auf. Jedes Ende steht im Protokoll.
+    """
+
+    def __init__(self, key: str, transport: httpx.AsyncBaseTransport | None = None,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.key = key
+        self.transport = transport
+        self.clock = clock
+        self.open: dict[str, OpenSession] = {}
+
+    def add(self, session_id: str, profile_id: str) -> None:
+        now = self.clock()
+        self.open[session_id] = OpenSession(profile_id, now, now)
+
+    def alive(self, session_id: str, profile_id: str) -> bool:
+        """Meldung der Oberfläche. ``False`` = dieses Gespräch gibt es nicht (mehr)."""
+        entry = self.open.get(session_id)
+        if entry is None or entry.profile_id != profile_id:
+            return False
+        entry.seen = self.clock()
+        return True
+
+    async def end(self, session_id: str, profile_id: str, reason: str, confirmed: bool, seconds: float | None = None) -> None:
+        """Die Oberfläche hat beendet. Hat OpenAI das Ende nicht bestätigt, legt das Add-on selbst auf."""
+        entry = self.open.get(session_id)
+        if entry is None or entry.profile_id != profile_id:
+            return
+        del self.open[session_id]
+        result = "von OpenAI bestätigt" if confirmed else await self._hangup(session_id)
+        if confirmed and seconds is not None:
+            result += f", laut OpenAI {seconds:.0f} s Sprachzeit"
+        self._log(session_id, entry, reason, result)
+
+    async def sweep(self) -> None:
+        """Wächter: verwaiste und zu lange Gespräche auflegen."""
+        now = self.clock()
+        expired = []
+        for session_id, entry in list(self.open.items()):
+            if now - entry.seen > SILENT_SECONDS:
+                expired.append((session_id, "keine Meldung mehr von der Oberfläche"))
+            elif now - entry.started > MAX_SECONDS + SILENT_SECONDS:
+                expired.append((session_id, "längste Dauer überschritten"))
+        await self._drop(expired)
+
+    async def close_all(self) -> None:
+        await self._drop([(session_id, "Add-on wird beendet") for session_id in list(self.open)])
+
+    async def _drop(self, expired: list[tuple[str, str]]) -> None:
+        async def drop(session_id: str, reason: str) -> None:
+            entry = self.open.pop(session_id, None)
+            if entry is not None:
+                self._log(session_id, entry, reason, await self._hangup(session_id))
+
+        await asyncio.gather(*(drop(*item) for item in expired))
+
+    def _log(self, session_id: str, entry: OpenSession, reason: str, result: str) -> None:
+        log.info("Sprache: Live-Gespräch beendet (%s) nach %.0f s, Grund: %s; %s", session_id, self.clock() - entry.started, reason, result)
+
+    async def _hangup(self, session_id: str) -> str:
+        try:
+            async with httpx.AsyncClient(transport=self.transport, timeout=httpx.Timeout(5)) as client:
+                response = await client.post(f"{LIVE_URL}/{quote(session_id, safe='')}/hangup",
+                                             headers={"Authorization": f"Bearer {self.key}"})
+        except (httpx.HTTPError, TimeoutError) as exc:
+            log.warning("Live-Gespräch: Auflegen bei OpenAI nicht möglich: %s", type(exc).__name__)
+            return "Auflegen bei OpenAI nicht möglich"
+        if response.status_code < 300:
+            return "bei OpenAI aufgelegt"
+        if response.status_code == 404:
+            return "bei OpenAI schon beendet"
+        log.warning("Live-Gespräch: Auflegen bei OpenAI fehlgeschlagen (Status %d)", response.status_code)
+        return f"Auflegen bei OpenAI fehlgeschlagen (Status {response.status_code})"

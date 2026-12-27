@@ -1,1 +1,32 @@
-[]
+[
+  {
+    "de": {
+      "title": "Mehr Dienste lassen sich verbinden",
+      "text": "Manche Dienste ließen sich nicht verbinden, obwohl alles richtig eingetragen war. Das klappt jetzt, zum Beispiel mit Cloudflare."
+    },
+    "en": {
+      "title": "More services can be connected",
+      "text": "Some services could not be connected even though everything was entered correctly. That works now, for example with Cloudflare."
+    }
+  },
+  {
+    "de": {
+      "title": "Merken ohne Nachfragen",
+      "text": "Ich pflege dein Gedächtnis jetzt selbst und ohne Obergrenze, mit „Rückgängig“ unter der Antwort. Warte ich auf deine Freigabe, siehst du 🟡 im Tab."
+    },
+    "en": {
+      "title": "I remember without asking",
+      "text": "I now keep your memory on my own, with no entry limit and with “Undo” below my answer. When I wait for your approval, the tab shows 🟡."
+    }
+  },
+  {
+    "de": {
+      "title": "Live-Gespräch ohne „Moment“",
+      "text": "Ich sage im Live-Gespräch nicht mehr ständig „Alles klar, Moment“. Und ich lege zuverlässig auf: bei Ruhe, oder wenn du mich in den Hintergrund schickst."
+    },
+    "en": {
+      "title": "Live talk without “one moment”",
+      "text": "In live talk I no longer keep saying “Sure, one moment”. And I reliably hang up: when it goes quiet, or when you send me to the background."
+    }
+  }
+]

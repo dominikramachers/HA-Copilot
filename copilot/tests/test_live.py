@@ -1,4 +1,5 @@
 """Live-Gespräch (GPT-Live): nur wenn eingeschaltet, der Schlüssel bleibt im Add-on, der Browser darf nichts umstellen."""
+import asyncio
 import json
 
 import httpx
@@ -42,7 +43,8 @@ def test_a_session_is_created_with_the_key_on_the_server_and_a_locked_browser_ch
     client = app_client(store, transport=openai(requests), voice_instructions="Nenne Räume beim Namen.", **ON)
     response = post(client, "/api/voice/live", json={"sdp": SDP})
     assert response.status_code == 200
-    assert response.json() == {"sdp": "v=0 antwort", "idle": live.CLOSE_SECONDS, "max": live.MAX_SECONDS}
+    assert response.json() == {"sdp": "v=0 antwort", "idle": live.CLOSE_SECONDS, "max": live.MAX_SECONDS,
+                               "session": "live_1", "alive": live.ALIVE_SECONDS}
     assert "sk-geheim" not in response.text
     request = requests[0]
     assert str(request.url) == "https://api.openai.com/v1/live/sessions"
@@ -55,6 +57,8 @@ def test_a_session_is_created_with_the_key_on_the_server_and_a_locked_browser_ch
     assert session["audio"]["output"]["voice"] == "nuri"  # weiblich ist der Standard
     assert session["wake_policy"] == {"type": "speech"} and 5 <= session["idle_timeout_s"] <= 60
     assert "Nenne Räume beim Namen." in session["instructions"]
+    assert "sag dazu nichts" in session["instructions"] and "kurzes „Moment“" not in session["instructions"]
+    assert "session.thinking.append" in session["client"]["data_channel"]["allowed_client_events"]  # bestellt Zwischenansagen ab
     allowed = session["client"]["data_channel"]["allowed_client_events"]
     assert "session.commentary.append" in allowed and "session.close" in allowed
     # der Browser darf weder die Anweisungen ändern noch die Sitzung umstellen
@@ -86,3 +90,64 @@ def test_errors_are_readable_and_never_leak_the_key(store, status):
 def test_live_option_is_read_from_the_voice_group():
     assert parse_with_fixed({**RAW, "voice": {"live": True}}, frozenset({"testclient"})).voice_live is True
     assert parse_with_fixed(RAW, frozenset({"testclient"})).voice_live is False
+
+
+def hangups(requests):
+    return [str(r.url) for r in requests if str(r.url).endswith("/hangup")]
+
+
+def started(store, requests):
+    client = app_client(store, transport=openai(requests), **ON)
+    assert post(client, "/api/voice/live", json={"sdp": SDP}).status_code == 200
+    return client, client.app.state.live_sessions
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_the_end_is_logged_and_unconfirmed_sessions_are_hung_up_at_openai(store, caplog, confirmed):
+    requests = []
+    client, sessions = started(store, requests)
+    with caplog.at_level("INFO", logger="copilot.live"):
+        body = {"session": "live_1", "reason": "quiet", "confirmed": confirmed, "seconds": 42 if confirmed else None}
+        assert post(client, "/api/voice/live/end", json=body).status_code == 200
+    assert hangups(requests) == ([] if confirmed else ["https://api.openai.com/v1/live/sessions/live_1/hangup"])
+    assert not sessions.open
+    assert "Live-Gespräch beendet (live_1)" in caplog.text and "Ruhe" in caplog.text and "sk-geheim" not in caplog.text
+    assert ("laut OpenAI 42 s" if confirmed else "bei OpenAI aufgelegt") in caplog.text
+
+
+def test_only_the_own_session_can_be_ended_or_kept_alive(store):
+    requests = []
+    client, sessions = started(store, requests)
+    sessions.open["live_1"].profile_id = "jemand-anders"
+    assert post(client, "/api/voice/live/alive", json={"session": "live_1"}).json() == {"open": False}
+    post(client, "/api/voice/live/end", json={"session": "live_1", "reason": "closed"})
+    post(client, "/api/voice/live/end", json={"session": "../../andere", "reason": "closed"})
+    assert not hangups(requests) and "live_1" in sessions.open
+
+
+def test_the_watchdog_hangs_up_silent_and_too_long_sessions():
+    requests, now = [], [1000.0]
+    sessions = live.LiveSessions("sk", openai(requests, 200), clock=lambda: now[0])
+    sessions.add("live_1", "p")
+    now[0] += live.SILENT_SECONDS - 1
+    asyncio.run(sessions.sweep())
+    assert "live_1" in sessions.open and not requests
+    now[0] += 2
+    asyncio.run(sessions.sweep())
+    assert not sessions.open and len(hangups(requests)) == 1
+    assert sessions.alive("live_1", "p") is False
+    sessions.add("live_2", "p")
+    for _ in range(100):  # meldet sich brav, läuft aber zu lange
+        now[0] += live.ALIVE_SECONDS
+        sessions.alive("live_2", "p")
+    asyncio.run(sessions.sweep())
+    assert not sessions.open and hangups(requests)[-1].endswith("/live_2/hangup")
+
+
+def test_shutdown_leaves_no_session_open_even_if_openai_fails():
+    requests = []
+    sessions = live.LiveSessions("sk", openai(requests, 500))
+    sessions.add("live_1", "p")
+    sessions.add("live_2", "p")
+    asyncio.run(sessions.close_all())
+    assert not sessions.open and len(hangups(requests)) == 2

@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-from app.context_tools import ContextToolbox, PROJECT_LIMIT
+from app.context_tools import ContextToolbox
 from app.ha_tools import ToolError
 from tests.conftest import ADM01, DORA, as_user
 
@@ -75,12 +75,13 @@ def test_project_memory_deleted_with_project(store):
 
 def test_project_limit(store):
     pid = store.create_project("dora", "Heizung")["id"]
-    for i in range(PROJECT_LIMIT):
+    for i in range(3):
         store.project_memory_save("dora", pid, f"Thema {i}", "Inhalt", "dora")
     b = box(store, project_id=pid)
+    b.memory_max = 3
     with pytest.raises(ToolError):
         run(handler(b, "memory_save")({"scope": "project", "topic": "Noch eins", "content": "Inhalt"}))
-    run(handler(b, "memory_save")({"scope": "project", "topic": "Thema 3", "content": "Neu"}))  # Aktualisieren geht weiter
+    run(handler(b, "memory_save")({"scope": "project", "topic": "Thema 2", "content": "Neu"}))  # Aktualisieren geht weiter
 
 
 def test_origin_said_or_inferred(store):

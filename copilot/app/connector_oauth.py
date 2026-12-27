@@ -73,7 +73,11 @@ class OAuthHelper:
                     body += chunk
                     if len(body) > MAX_BODY:
                         raise OAuthError(tr("Die Antwort des Anmeldeservers ist zu groß."))
-                return httpx.Response(response.status_code, headers=response.headers, content=body, request=response.request)
+                # ``aiter_bytes`` hat schon entpackt: Mit diesen Headern würde httpx ein zweites Mal entpacken (DecodingError).
+                plain = httpx.Headers(response.headers)
+                plain.pop("content-encoding", None)
+                plain.pop("content-length", None)
+                return httpx.Response(response.status_code, headers=plain, content=body, request=response.request)
         except httpx.TimeoutException:
             raise OAuthError(tr("Der Anmeldeserver hat nicht rechtzeitig geantwortet.")) from None
         except httpx.HTTPError as exc:

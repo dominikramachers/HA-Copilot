@@ -74,6 +74,9 @@ configuration:
       memory_enabled:
         name: AI memory
         description: 'On (default): the AI remembers facts on its own, for the whole household and separately for each person. Everyone can view, edit and delete entries in the chat under “Memory”. Off: no memory.'
+      memory_max_entries:
+        name: Memory entries (-1 = unlimited)
+        description: 'Maximum number of entries per memory: per person, for the household and per project. -1 (default) or 0 = unlimited. When a number is set and reached, nothing new can be saved until entries are deleted or merged; existing entries stay and can still be changed.'
       schedules_enabled:
         name: Allow scheduled tasks
         description: 'On (default): the “Scheduled” menu item, where the AI performs tasks at fixed times (read-only, no questions). Off: no scheduled tasks, existing ones rest. Scheduled runs use your plan’s quota.'

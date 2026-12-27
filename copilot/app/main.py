@@ -50,7 +50,7 @@ from . import usage as usagelib
 from . import i18n
 from .i18n import tr
 from .mermaid_frame import FRAME_HEADERS as MERMAID_HEADERS, page as mermaid_page
-from .previews import MAX_CHARS as PREVIEW_MAX_CHARS, PREVIEW_HEADERS, PreviewStore, guarded
+from .previews import FRAME_HEADERS as PREVIEW_HEADERS, PAGE as PREVIEW_PAGE
 from .branding import Branding
 from .config import (
     BRANDING_DIR,
@@ -76,7 +76,7 @@ from . import plugins_github
 from . import package_catalog
 from . import memory_import as memlib
 from .context_tools import (
-    CONTENT_MAX, HOUSEHOLD_LIMIT, PERSON_LIMIT, PROJECT_LIMIT, RESERVED_TEXT, TOPIC_MAX, ContextToolbox, _RESERVED, _SECRET,
+    CONTENT_MAX, RESERVED_TEXT, TOPIC_MAX, ContextToolbox, _RESERVED, _SECRET,
 )
 from .context_tools import is_ai_note as context_is_ai_note
 from .ha_tools import HaToolbox, ToolError
@@ -224,10 +224,6 @@ class ArtifactBody(BaseModel):
     restore: int | None = Field(default=None, ge=1, le=100_000)  # Inhalt dieser Version als neue Version übernehmen
 
 
-class PreviewBody(BaseModel):
-    html: str = Field(min_length=1, max_length=PREVIEW_MAX_CHARS)
-
-
 class ConnectorBody(BaseModel):
     scope: str | None = Field(default=None, max_length=10)
     name: str | None = Field(default=None, max_length=80)
@@ -323,6 +319,16 @@ class VoicePrepareBody(BaseModel):
 
 class VoiceLiveBody(BaseModel):
     sdp: str = Field(min_length=10, max_length=livelib.MAX_SDP)
+
+
+class VoiceLiveSessionBody(BaseModel):
+    session: str = Field(min_length=1, max_length=200)
+
+
+class VoiceLiveEndBody(VoiceLiveSessionBody):
+    reason: str = Field(pattern=r"^(quiet|limit|closed|hidden|connection|remote|aborted)$")
+    confirmed: bool = False
+    seconds: float | None = Field(default=None, ge=0, le=100_000)
 
 
 class VoiceGenderBody(BaseModel):
@@ -454,7 +460,6 @@ class PatchScheduleBody(BaseModel):
 
 SMALL_BODY_BYTES = 128 * 1024  # alle Anfragen außer dem Senden mit Dateien
 SEND_PATH = re.compile(r"^/api/chats/[^/]+/send$")
-PREVIEW_PATH = re.compile(r"^/api/previews$")
 ARTIFACT_PATH = re.compile(r"^/api/artifacts/[0-9a-f]{12}$")
 ARTIFACT_BODY_BYTES = 700_000  # CONTENT_MAX Zeichen, im Anfragetext als JSON mit Maskierungen
 FILE_TEXT_PATH = re.compile(r"^/api/files/[0-9a-f]{32}/text$")
@@ -466,7 +471,6 @@ PLUGINS_BODY_BYTES = int(plugins_github.MAX_BYTES * 4 / 3) + 128 * 1024  # ZIP a
 CONNECTORS_PATH = re.compile(r"^/api/connectors(/\d+)?$")
 MEMORY_IMPORT_PATH = re.compile(r"^/api/memory/import(/preview)?$")
 CONNECTORS_BODY_BYTES = connector_icons.MAX_ICON_BYTES * 4 // 3 + 64 * 1024  # Logo als Base64 im Anfragetext
-PREVIEW_BODY_BYTES = 700_000
 VOICE_PATH = re.compile(r"^/api/voice/transcribe$")
 
 
@@ -490,7 +494,6 @@ class BodyLimit:
         limit = SMALL_BODY_BYTES
         big = (
             filelib.MAX_BODY_BYTES if SEND_PATH.match(scope["path"])
-            else PREVIEW_BODY_BYTES if PREVIEW_PATH.match(scope["path"])
             else ARTIFACT_BODY_BYTES if ARTIFACT_PATH.match(scope["path"])
             else ARTIFACT_BODY_BYTES if FILE_TEXT_PATH.match(scope["path"])
             else KNOWLEDGE_BODY_BYTES if KNOWLEDGE_PATH.match(scope["path"])
@@ -1078,6 +1081,8 @@ def register_chat_routes(
     accounts = github_accounts or GithubAccounts(store, Vault(VAULT_PATH))
     images = images or ImageService(settings)
     voice = voice or VoiceService(settings, ha)
+    live_sessions = livelib.LiveSessions(settings.voice_openai_key, voice.transport)
+    app.state.live_sessions = live_sessions
     voice_limit = RateLimiter(90, 60)  # Aufnahmen und Vorlese-Stücke je Person und Minute
 
     def voice_allowed(profile: Profile) -> bool:
@@ -1105,7 +1110,6 @@ def register_chat_routes(
         return voice_brain.Setup(model=settings.voice_model, system=system, tools=tools, web=any(s.name == "web_fetch" for s in tools))
 
     title_lock = asyncio.Lock()  # Titel einzeln nacheinander, damit sie keine Antworten ausbremsen
-    previews = PreviewStore()  # HTML-Vorschauen, nur im Arbeitsspeicher
     export_limit = RateLimiter(4, 600)  # ZIP-Export nicht im Sekundentakt
     scan_limit = RateLimiter(4, 600)  # „Neu einlesen“ nicht im Sekundentakt
     import_limit = RateLimiter(30, 600)  # Gedächtnis-Import: Vorschau und Übernehmen
@@ -1774,7 +1778,21 @@ def register_chat_routes(
         except VoiceError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         log.info("Sprache: Live-Gespräch begonnen (%s, Stimme %s)", session_id, config["audio"]["output"]["voice"])
-        return {"sdp": answer, "idle": livelib.CLOSE_SECONDS, "max": livelib.MAX_SECONDS}
+        live_sessions.add(session_id, profile.id)
+        return {"sdp": answer, "idle": livelib.CLOSE_SECONDS, "max": livelib.MAX_SECONDS,
+                "session": session_id, "alive": livelib.ALIVE_SECONDS}
+
+    @app.post("/api/voice/live/alive", dependencies=[Depends(write_guard)])
+    async def voice_live_alive(body: VoiceLiveSessionBody, profile: Profile = Depends(current_profile)) -> dict:
+        return {"open": live_sessions.alive(body.session, profile.id)}
+
+    @app.post("/api/voice/live/end", dependencies=[Depends(write_guard)])
+    async def voice_live_end(body: VoiceLiveEndBody, profile: Profile = Depends(current_profile)) -> dict:
+        """Ende eines Live-Gesprächs. Ohne Bestätigung von OpenAI legt das Add-on selbst auf."""
+        reason = {"quiet": "Ruhe", "limit": "längste Dauer", "closed": "Sprachfenster geschlossen", "hidden": "Seite verlassen",
+                  "connection": "Verbindung abgebrochen", "remote": "von OpenAI beendet", "aborted": "Aufbau abgebrochen"}[body.reason]
+        await live_sessions.end(body.session, profile.id, reason, body.confirmed, body.seconds)
+        return {"ok": True}
 
     @app.post("/api/voice/speak", dependencies=[Depends(write_guard)])
     async def voice_speak(body: VoiceTextBody, profile: Profile = Depends(current_profile)) -> Response:
@@ -1996,18 +2014,10 @@ def register_chat_routes(
             raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         return Response(status_code=204)
 
-    @app.post("/api/previews", status_code=201, dependencies=[Depends(write_guard)])
-    def create_preview(body: PreviewBody, profile: Profile = Depends(current_profile)) -> dict:
-        return {"id": previews.put(profile.id, body.html)}
-
-    @app.get("/preview/{preview_id}", response_class=HTMLResponse)
-    def show_preview(preview_id: str, profile: Profile = Depends(current_profile)) -> HTMLResponse:
-        # Absichtlich: das HTML-Artefakt der eigenen Person wird als Vorschau gezeigt. Schutz sind die Kopfzeilen
-        # (``sandbox`` ohne ``allow-same-origin``, ``default-src 'none'``; siehe previews.py), die zufällige, nur für diese Person gültige Adresse und das Ablaufen nach einer Stunde.
-        page = previews.get(profile.id, preview_id)
-        if page is None:
-            raise HTTPException(status_code=404, detail=tr("Die Vorschau ist abgelaufen."))
-        return HTMLResponse(guarded(page), headers=PREVIEW_HEADERS)
+    @app.get("/preview-frame", response_class=HTMLResponse)
+    def preview_frame(profile: Profile = Depends(current_profile)) -> HTMLResponse:
+        # Feste Seite ohne fremden Text; das HTML aus der Antwort kommt erst im Browser per postMessage (siehe previews.py).
+        return HTMLResponse(PREVIEW_PAGE, headers=PREVIEW_HEADERS)
 
     @app.get("/mermaid-frame", response_class=HTMLResponse)
     def mermaid_frame(profile: Profile = Depends(current_profile)) -> HTMLResponse:
@@ -2913,6 +2923,11 @@ def register_chat_routes(
 
     # --------------------------------------------------------------- Gedächtnis
 
+    def memory_free(scope: str, profile_id: str) -> int | None:
+        """Wie viele neue Einträge noch passen; ``None`` = unbegrenzt (``chat.memory_max_entries`` unter 1)."""
+        limit = settings.memory_max_entries
+        return None if limit <= 0 else max(0, limit - store.memory_count(scope, profile_id))
+
     def memory_enabled_or_404() -> None:
         if not settings.memory_enabled:
             raise HTTPException(status_code=404, detail=tr("Nicht verfügbar"))
@@ -2975,8 +2990,9 @@ def register_chat_routes(
 
     def memory_put(profile: Profile, scope: str, project_id: str, topic: str, content: str, origin: str) -> dict:
         if scope == "project":
-            if store.project_memory_get(profile.id, project_id, topic) is None and store.project_memory_count(profile.id, project_id) >= PROJECT_LIMIT:
-                raise HTTPException(status_code=422, detail=tr("Das Projektgedächtnis ist voll ({n} Einträge).", n=PROJECT_LIMIT))
+            limit = settings.memory_max_entries
+            if limit > 0 and store.project_memory_get(profile.id, project_id, topic) is None and store.project_memory_count(profile.id, project_id) >= limit:
+                raise HTTPException(status_code=422, detail=tr("Das Projektgedächtnis ist voll ({n} Einträge).", n=limit))
             return store.project_memory_save(profile.id, project_id, topic, content, profile.id, origin) or {}
         return store.memory_save(scope, profile.id, topic, content, profile.id, origin)
 
@@ -3053,9 +3069,9 @@ def register_chat_routes(
             "skipped": [*skipped, *found["skipped"]][:memlib.MAX_SKIPPED],
             "current_instructions": store.profile_instructions(profile.id),
             "instructions_max": INSTRUCTIONS_MAX,
-            "free": {
-                "person": max(0, PERSON_LIMIT - store.memory_count("person", profile.id)),
-                "household": max(0, HOUSEHOLD_LIMIT - store.memory_count("household")),
+            "free": {  # None = unbegrenzt
+                "person": memory_free("person", profile.id),
+                "household": memory_free("household", profile.id),
             },
             "household_write": household_writable(profile),
         }
@@ -3080,8 +3096,8 @@ def register_chat_routes(
                     status_code=422,
                     detail=tr("Die Anweisungen wären zu lang (höchstens {n} Zeichen). Kürze sie oder ersetze die bisherigen.", n=INSTRUCTIONS_MAX),
                 )
-        limit = HOUSEHOLD_LIMIT if body.scope == "household" else PERSON_LIMIT
-        free = limit - store.memory_count(body.scope, profile.id)
+        limit = settings.memory_max_entries
+        free = memory_free(body.scope, profile.id)
         saved = replaced = 0
         skipped: list[dict] = []
         for entry in body.entries:
@@ -3100,7 +3116,7 @@ def register_chat_routes(
                 exists = store.memory_has_topic(body.scope, profile.id, topic)
                 if exists and not entry.replace:
                     reason = tr("gibt es schon")
-                elif not exists and free <= 0:
+                elif not exists and free is not None and free <= 0:
                     reason = tr("Gedächtnis ist voll ({n} Einträge)", n=limit)
                 else:
                     store.memory_save(body.scope, profile.id, topic, content, profile.id, "import")
@@ -3108,7 +3124,7 @@ def register_chat_routes(
                         replaced += 1
                     else:
                         saved += 1
-                        free -= 1
+                        free = None if free is None else free - 1
             if reason:
                 skipped.append({"name": topic[:TOPIC_MAX] or "?", "reason": reason})
         if text:
@@ -3646,7 +3662,7 @@ def register_chat_routes(
             project_id=store.chat_project_id(profile.id, chat_id),
             chat_id=chat_id,
             memory_enabled=settings.memory_enabled and not incognito,  # Inkognito: weder lesen noch schreiben, auch nicht Haushalt und Projekt
-            household_write=household_writable(profile),
+            household_write=household_writable(profile), memory_max=settings.memory_max_entries,
             force_confirm=bool(foreign_files) or imported,
             ask=ask_memory, ask_skill=ask_skill, skills_write=not incognito, record=run.push, next_id=run.next_tool_id,
             ask_schedule=ask_schedule,
@@ -4621,6 +4637,17 @@ def hub_notifier(settings: Settings, ha: HaApi) -> Callable[[str, str], Awaitabl
     return notify
 
 
+async def _live_loop(apps: list[FastAPI]) -> None:
+    """Wächter über offene Live-Gespräche (kosten nach Dauer)."""
+    while True:
+        await asyncio.sleep(livelib.ALIVE_SECONDS)
+        for app in apps:
+            try:
+                await app.state.live_sessions.sweep()
+            except Exception:
+                log.warning("Live-Gespräche konnten nicht geprüft werden", exc_info=True)
+
+
 async def _hub_loop(settings: Settings, store: Store, ha: HaApi) -> None:
     """Server-Hub (Port 8101): nimmt die Verbindungen der Agenten an. Scheitert er (z. B. Port belegt), läuft der Rest des Add-ons weiter."""
     hub = serverlib.hub_for(store, settings, SERVER_DIR, AGENT_BIN_DIR)
@@ -4690,6 +4717,9 @@ async def _serve(
     snapshots = asyncio.create_task(_snapshot_loop(store))
     sweeper = asyncio.create_task(_sweep_loop(backend, store, settings.voice_chat_days))
     tasks = [snapshots, sweeper]
+    apps = [s.config.app for s in servers]
+    if settings.voice_live:
+        tasks.append(asyncio.create_task(_live_loop(apps)))
     if settings.schedules_enabled:
         tasks.append(asyncio.create_task(scheduler.loop()))
     if settings.servers_enabled:
@@ -4716,6 +4746,8 @@ async def _serve(
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await scheduler.shutdown()
+        for app in apps:
+            await app.state.live_sessions.close_all()  # kein Gespräch bei OpenAI offen zurücklassen
         voice = getattr(backend, "voice", None)
         if voice is not None:
             await voice.close_all()
