@@ -4949,28 +4949,37 @@ function toolIcon(button, name, label) {
   button.setAttribute("aria-label", label);
 }
 
-async function togglePreview(anchor, button, html) {
+// HTML aus Antworten läuft in einer festen, abgeschotteten Rahmenseite (preview-frame). Der Text geht erst hier im
+// Browser per postMessage hinein; der Server bekommt ihn dafür nicht und gibt ihn nie als Seite zurück.
+const previewPages = new WeakMap(); // Rahmen -> HTML
+window.addEventListener("message", (event) => {
+  if (event.data?.type !== "preview-ready") return;
+  for (const frame of document.querySelectorAll("iframe[data-preview]")) {
+    if (frame.contentWindow === event.source) frame.contentWindow.postMessage({ type: "render", html: previewPages.get(frame) }, "*");
+  }
+});
+
+function previewFrame(html, title) {
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.dataset.preview = "1";
+  frame.title = title;
+  previewPages.set(frame, html);
+  frame.src = "preview-frame";
+  return frame;
+}
+
+function togglePreview(anchor, button, html) {
   const open = anchor.nextElementSibling?.classList.contains("preview") ? anchor.nextElementSibling : null;
   if (open) { open.remove(); toolIcon(button, "eye", tr("Vorschau")); return; }
-  let id;
-  try {
-    id = (await api("api/previews", { method: "POST", body: JSON.stringify({ html }) })).id;
-  } catch {
-    toast(tr("Die Vorschau konnte nicht erstellt werden (zu groß?)."));
-    return;
-  }
   const box = node("div", "preview");
   const bar = node("div", "preview-bar");
   const full = node("button", "", tr("Vollbild"));
   full.type = "button";
   full.addEventListener("click", () => { box.classList.toggle("full"); full.textContent = box.classList.contains("full") ? tr("Schließen") : tr("Vollbild"); });
   bar.append(node("span", "", tr("Vorschau (ohne Netzwerkzugriff)")), full);
-  const frame = document.createElement("iframe");
-  frame.setAttribute("sandbox", "allow-scripts");
-  frame.setAttribute("referrerpolicy", "no-referrer");
-  frame.title = tr("Vorschau");
-  frame.src = `preview/${encodeURIComponent(id)}`;
-  box.append(bar, frame);
+  box.append(bar, previewFrame(html, tr("Vorschau")));
   anchor.after(box);
   toolIcon(button, "eyeOff", tr("Schließen"));
   box.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -5772,14 +5781,7 @@ async function exportMermaid(data, anchor) {
 function artifactPreview(data) {
   const wrap = node("div", "art-preview");
   if (data.kind === "html") {
-    const frame = document.createElement("iframe");
-    frame.setAttribute("sandbox", "allow-scripts");
-    frame.setAttribute("referrerpolicy", "no-referrer");
-    frame.title = data.title;
-    api("api/previews", { method: "POST", body: JSON.stringify({ html: data.content }) })
-      .then((r) => { frame.src = `preview/${encodeURIComponent(r.id)}`; })
-      .catch(() => wrap.replaceChildren(node("p", "mem-empty", tr("Die Vorschau konnte nicht erstellt werden (zu groß?)."))));
-    wrap.append(frame, node("p", "art-note", tr("Vorschau ohne Netzwerkzugriff")));
+    wrap.append(previewFrame(data.content, data.title), node("p", "art-note", tr("Vorschau ohne Netzwerkzugriff")));
   } else if (data.kind === "mermaid") {
     wrap.classList.add("art-mermaid");
     wrap.append(mermaidFrame(data), node("p", "art-note", tr("Gezeichnet im Browser, ohne Netzwerkzugriff")));

@@ -50,7 +50,7 @@ from . import usage as usagelib
 from . import i18n
 from .i18n import tr
 from .mermaid_frame import FRAME_HEADERS as MERMAID_HEADERS, page as mermaid_page
-from .previews import MAX_CHARS as PREVIEW_MAX_CHARS, PREVIEW_HEADERS, PreviewStore, guarded
+from .previews import FRAME_HEADERS as PREVIEW_HEADERS, PAGE as PREVIEW_PAGE
 from .branding import Branding
 from .config import (
     BRANDING_DIR,
@@ -222,10 +222,6 @@ class ArtifactBody(BaseModel):
     content: str | None = Field(default=None, max_length=artifactlib.CONTENT_MAX)
     title: str | None = Field(default=None, max_length=artifactlib.TITLE_MAX)
     restore: int | None = Field(default=None, ge=1, le=100_000)  # Inhalt dieser Version als neue Version übernehmen
-
-
-class PreviewBody(BaseModel):
-    html: str = Field(min_length=1, max_length=PREVIEW_MAX_CHARS)
 
 
 class ConnectorBody(BaseModel):
@@ -464,7 +460,6 @@ class PatchScheduleBody(BaseModel):
 
 SMALL_BODY_BYTES = 128 * 1024  # alle Anfragen außer dem Senden mit Dateien
 SEND_PATH = re.compile(r"^/api/chats/[^/]+/send$")
-PREVIEW_PATH = re.compile(r"^/api/previews$")
 ARTIFACT_PATH = re.compile(r"^/api/artifacts/[0-9a-f]{12}$")
 ARTIFACT_BODY_BYTES = 700_000  # CONTENT_MAX Zeichen, im Anfragetext als JSON mit Maskierungen
 FILE_TEXT_PATH = re.compile(r"^/api/files/[0-9a-f]{32}/text$")
@@ -476,7 +471,6 @@ PLUGINS_BODY_BYTES = int(plugins_github.MAX_BYTES * 4 / 3) + 128 * 1024  # ZIP a
 CONNECTORS_PATH = re.compile(r"^/api/connectors(/\d+)?$")
 MEMORY_IMPORT_PATH = re.compile(r"^/api/memory/import(/preview)?$")
 CONNECTORS_BODY_BYTES = connector_icons.MAX_ICON_BYTES * 4 // 3 + 64 * 1024  # Logo als Base64 im Anfragetext
-PREVIEW_BODY_BYTES = 700_000
 VOICE_PATH = re.compile(r"^/api/voice/transcribe$")
 
 
@@ -500,7 +494,6 @@ class BodyLimit:
         limit = SMALL_BODY_BYTES
         big = (
             filelib.MAX_BODY_BYTES if SEND_PATH.match(scope["path"])
-            else PREVIEW_BODY_BYTES if PREVIEW_PATH.match(scope["path"])
             else ARTIFACT_BODY_BYTES if ARTIFACT_PATH.match(scope["path"])
             else ARTIFACT_BODY_BYTES if FILE_TEXT_PATH.match(scope["path"])
             else KNOWLEDGE_BODY_BYTES if KNOWLEDGE_PATH.match(scope["path"])
@@ -1117,7 +1110,6 @@ def register_chat_routes(
         return voice_brain.Setup(model=settings.voice_model, system=system, tools=tools, web=any(s.name == "web_fetch" for s in tools))
 
     title_lock = asyncio.Lock()  # Titel einzeln nacheinander, damit sie keine Antworten ausbremsen
-    previews = PreviewStore()  # HTML-Vorschauen, nur im Arbeitsspeicher
     export_limit = RateLimiter(4, 600)  # ZIP-Export nicht im Sekundentakt
     scan_limit = RateLimiter(4, 600)  # „Neu einlesen“ nicht im Sekundentakt
     import_limit = RateLimiter(30, 600)  # Gedächtnis-Import: Vorschau und Übernehmen
@@ -2022,18 +2014,10 @@ def register_chat_routes(
             raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         return Response(status_code=204)
 
-    @app.post("/api/previews", status_code=201, dependencies=[Depends(write_guard)])
-    def create_preview(body: PreviewBody, profile: Profile = Depends(current_profile)) -> dict:
-        return {"id": previews.put(profile.id, body.html)}
-
-    @app.get("/preview/{preview_id}", response_class=HTMLResponse)
-    def show_preview(preview_id: str, profile: Profile = Depends(current_profile)) -> HTMLResponse:
-        # Absichtlich: das HTML-Artefakt der eigenen Person wird als Vorschau gezeigt. Schutz sind die Kopfzeilen
-        # (``sandbox`` ohne ``allow-same-origin``, ``default-src 'none'``; siehe previews.py), die zufällige, nur für diese Person gültige Adresse und das Ablaufen nach einer Stunde.
-        page = previews.get(profile.id, preview_id)
-        if page is None:
-            raise HTTPException(status_code=404, detail=tr("Die Vorschau ist abgelaufen."))
-        return HTMLResponse(guarded(page), headers=PREVIEW_HEADERS)
+    @app.get("/preview-frame", response_class=HTMLResponse)
+    def preview_frame(profile: Profile = Depends(current_profile)) -> HTMLResponse:
+        # Feste Seite ohne fremden Text; das HTML aus der Antwort kommt erst im Browser per postMessage (siehe previews.py).
+        return HTMLResponse(PREVIEW_PAGE, headers=PREVIEW_HEADERS)
 
     @app.get("/mermaid-frame", response_class=HTMLResponse)
     def mermaid_frame(profile: Profile = Depends(current_profile)) -> HTMLResponse:

@@ -853,8 +853,8 @@ Dateianhänge gehen mit der Nachricht an das Add-on und werden dort im Arbeitssp
 
 Eine Vorschau ist Code, den Claude geschrieben hat, und wird deshalb wie fremder Code behandelt:
 
-- Die Seite wird kurz im Arbeitsspeicher des Add-ons abgelegt (höchstens 12 pro Person, 150 000 Zeichen, nach einer Stunde weg, nie auf der Platte) und unter einer eigenen Adresse (`preview/<Zufalls-ID>`) ausgeliefert, nur für die Person, die sie erzeugt hat.
-- Die Antwort trägt strenge Regeln: eigene, leere Herkunft (`sandbox allow-scripts`, ohne Zugriff auf Cookies, Chat oder die Seite von Home Assistant), `default-src 'none'`, also kein Netzwerk, keine Formulare, keine Navigation, keine externen Bibliotheken, Schriften oder Bilder. Nur Inline-CSS, Inline-JavaScript und `data:`-Bilder funktionieren.
+- Das Add-on liefert für die Vorschau nur eine feste, leere Rahmenseite (`preview-frame`). Das HTML aus der Antwort geht erst im Browser per `postMessage` hinein; der Server bekommt es dafür nicht und gibt es nie als Seite zurück.
+- Die Rahmenseite und damit auch das hineingeschriebene Dokument unterliegen strengen Regeln: eigene, leere Herkunft (`sandbox allow-scripts`, ohne Zugriff auf Cookies, Chat oder die Seite von Home Assistant), `default-src 'none'`, also kein Netzwerk, keine Formulare, keine Navigation, keine externen Bibliotheken, Schriften oder Bilder. Nur Inline-CSS, Inline-JavaScript und `data:`-Bilder funktionieren.
 - Eine Vorschau kann damit keine gewöhnlichen Anfragen nach außen schicken und nichts in Home Assistant auslösen. WebRTC fällt nicht unter diese Regeln; die Vorschau nimmt es den Skripten weg. Das ist eine Hürde, keine vollständige Sperre (ein gezielt gebauter innerer Rahmen kann sie umgehen).
 
 ## Daten und Sicherung

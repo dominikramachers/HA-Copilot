@@ -9,6 +9,7 @@
 - **Live-Gespräch: Ende abgesichert und im Protokoll.** Bisher beendete nur der Browser die Sitzung bei OpenAI, ohne Bestätigung und ohne Spur im Add-on. Jetzt wartet die Oberfläche auf `session.closed` und meldet das Ende (`POST /api/voice/live/end`); ohne Bestätigung legt das Add-on selbst auf (`POST /v1/live/sessions/{id}/hangup`). Ein Wächter legt auch auf, wenn sich die Oberfläche 35 Sekunden nicht meldet (`/api/voice/live/alive`), und beim Herunterfahren. Das Protokoll nennt Dauer, Grund und, wenn OpenAI sie liefert, die Sprachzeit.
 - **Live-Gespräch endet auch im Hintergrund** (Bildschirm aus, andere App) und beim Abbruch während des Verbindens. Mitgehörtes (Fernseher, Unterhaltung) hält es nicht mehr offen: Maßgeblich sind Antworten und Aufträge.
 - **Konnektoren: kein DecodingError mehr.** Manche Dienste (z. B. Cloudflare) ließen sich mit „Keine Verbindung zum Server (DecodingError)“ nicht verbinden, weil komprimierte Antworten zweimal entpackt wurden. Behoben für die Verbindung und für die OAuth-Anmeldung.
+- **HTML-Vorschau ohne Umweg über den Server** (CodeQL `py/reflective-xss`). Bisher wurde das HTML hochgeladen und unter `/preview/{id}` wieder ausgeliefert, abgeschottet per `sandbox`. Jetzt liefert das Add-on nur noch die feste Seite `/preview-frame`, und der Text geht im Browser per `postMessage` hinein; `POST /api/previews` entfällt. Die Regeln der Abschottung sind unverändert. Die Grenze von 150 000 Zeichen und das Ablaufen nach einer Stunde fallen damit weg.
 
 ## 0.71.0
 
