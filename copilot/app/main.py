@@ -461,7 +461,7 @@ class PatchScheduleBody(BaseModel):
 SMALL_BODY_BYTES = 128 * 1024  # alle Anfragen außer dem Senden mit Dateien
 SEND_PATH = re.compile(r"^/api/chats/[^/]+/send$")
 ARTIFACT_PATH = re.compile(r"^/api/artifacts/[0-9a-f]{12}$")
-ARTIFACT_BODY_BYTES = 700_000  # CONTENT_MAX Zeichen, im Anfragetext als JSON mit Maskierungen
+ARTIFACT_BODY_BYTES = 1_400_000  # CONTENT_MAX Zeichen, im Anfragetext als JSON mit Maskierungen
 FILE_TEXT_PATH = re.compile(r"^/api/files/[0-9a-f]{32}/text$")
 KNOWLEDGE_PATH = re.compile(r"^/api/projects/[^/]+/knowledge$")
 KNOWLEDGE_BODY_BYTES = knowlib.MAX_BASE64_CHARS + 64 * 1024

@@ -29,7 +29,7 @@ from . import usage as usagelib
 from . import voice_brain
 from .i18n import language, tr
 from .attachments import Attachment, human_size, sweep_scratch, user_message, with_inline_text
-from .ha_tools import TOOL_NOTE, ToolError, ToolResult, ToolSpec
+from .ha_tools import FILE_RESULT_CHARS, TOOL_NOTE, ToolError, ToolResult, ToolSpec
 from .taskcheck import StopGuard, TaskState
 
 log = logging.getLogger("copilot.backend")
@@ -488,6 +488,11 @@ def turn_limit_message(turns: int | None) -> str:
     )
 
 
+# Das SDK liest jede Meldung des Claude-Programms als eine Zeile und bricht ab 1 MB ab. Ein Werkzeugergebnis mit Bild
+# (Bildschirmfoto, Kamera, Seitenvorschau) ist schnell größer; Konnektoren liefern bis zu 4 Bilder zu je 4 MB (als Base64 mehr).
+SDK_MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+
+
 def map_error(
     code: str | None, status: int | None = None, *, resets_at: int | None = None, model: str | None = None,
     subtype: str | None = None, turns: int | None = None,
@@ -591,6 +596,7 @@ class ClaudeSdkBackend:
             max_turns=(self.turn_limit() or None) if agentic else 1,  # None: unbegrenzt
             **extra,
             include_partial_messages=True,
+            max_buffer_size=SDK_MAX_MESSAGE_BYTES,
             setting_sources=[],
             cwd=str(self._work_dir),
             env=env,
@@ -618,7 +624,7 @@ class ClaudeSdkBackend:
                     log.exception("Werkzeug %s fehlgeschlagen", spec.name)
                     return {"content": [{"type": "text", "text": "Das Werkzeug ist unerwartet fehlgeschlagen."}], "is_error": True}
 
-            limit = 170_000 if spec.big else 45_000  # größere Ergebnisse würden in eine Datei ausgelagert, die die KI nicht lesen kann
+            limit = FILE_RESULT_CHARS if spec.huge else 170_000 if spec.big else 45_000  # größere Ergebnisse würden in eine Datei ausgelagert, die die KI nicht lesen kann
             return SdkMcpTool(
                 spec.name, spec.description, spec.schema, handler,
                 ToolAnnotations(readOnlyHint=spec.level == "read", maxResultSizeChars=limit),

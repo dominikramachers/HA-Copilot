@@ -2511,7 +2511,7 @@ class OutboxToolbox:
                 ToolSpec(
                     "file_read", FILE_READ_TEXT,
                     {"type": "object", "properties": {"name": name, "part": {"type": "string", "description": "Ausschnitt, z. B. \"1-200\" oder \"Tabelle1!A1:F50\""}}, "required": ["name"]},
-                    self.file_read, "read",
+                    self.file_read, "read", huge=True,
                 ),
                 ToolSpec(
                     "file_edit", FILE_EDIT_TEXT,
