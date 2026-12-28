@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.71.2
 
 - **Abbruch bei großen Bildern behoben.** Ein Werkzeugergebnis mit Bild über 1 MB (Bildschirmfoto, Kamera, Seitenvorschau) beendete die Antwort mit „Die Verbindung zu Claude ist fehlgeschlagen“. Die Grenze liegt jetzt bei 64 MB je Meldung.
 - **Große Dateien in einem Aufruf lesen.** Textdateien aus dem Chat, aus GitHub, aus dem www-Ordner und aus dem Projektkontext sowie Artefakte liefert ein Aufruf jetzt bis etwa 300.000 Zeichen. Artefakte dürfen bis 300.000 Zeichen lang sein (vorher 150.000). Lange Dateien verbrauchen entsprechend mehr vom Nutzungslimit.

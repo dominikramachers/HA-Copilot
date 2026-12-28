@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.71.2",
+    "items": [
+      {
+        "de": {
+          "title": "Große Projekte am Stück",
+          "text": "Ich kann jetzt auch sehr große Dateien, etwa den Code eines Spiels, auf einmal lesen. Große Bilder brechen meine Antwort nicht mehr ab."
+        },
+        "en": {
+          "title": "Large projects in one go",
+          "text": "I can now read very large files, such as the code of a game, all at once. Large images no longer cut off my reply."
+        }
+      }
+    ]
+  },
+  {
     "version": "0.71.1",
     "items": [
       {
