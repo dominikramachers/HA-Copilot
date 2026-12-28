@@ -1,5 +1,10 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Abbruch bei großen Bildern behoben.** Ein Werkzeugergebnis mit Bild über 1 MB (Bildschirmfoto, Kamera, Seitenvorschau) beendete die Antwort mit „Die Verbindung zu Claude ist fehlgeschlagen“. Die Grenze liegt jetzt bei 64 MB je Meldung.
+- **Große Dateien in einem Aufruf lesen.** Textdateien aus dem Chat, aus GitHub, aus dem www-Ordner und aus dem Projektkontext sowie Artefakte liefert ein Aufruf jetzt bis etwa 300.000 Zeichen. Artefakte dürfen bis 300.000 Zeichen lang sein (vorher 150.000). Lange Dateien verbrauchen entsprechend mehr vom Nutzungslimit.
+
 ## 0.71.1
 
 - **Gedächtnis ohne Genehmigung.** Persönliche Einträge und das Projektgedächtnis speichert, ändert und löscht die KI ohne Rückfrage, auch nach Datei-Anhängen, Webseiten oder Home-Assistant-Daten. Die Änderung steht wie bisher unter der Antwort mit „Rückgängig“. Der Haushalt, den alle lesen, fragt nach fremden Inhalten weiterhin.

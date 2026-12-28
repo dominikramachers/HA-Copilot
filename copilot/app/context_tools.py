@@ -26,7 +26,7 @@ from . import schedule as sched
 from . import skills as sk
 from .i18n import tr
 from .db import AUTO_PREFIX, Store, fold
-from .ha_tools import ToolError, ToolSpec, level_text
+from .ha_tools import FILE_READ_CHARS, ToolError, ToolSpec, level_text
 
 TOPIC_MAX = 60
 CONTENT_MAX = 2000
@@ -322,7 +322,7 @@ class ContextToolbox:
     async def knowledge_read(self, args: dict) -> str:
         name = str(args.get("name") or "").strip()
         first = int(args.get("first_line") or 1)
-        size = max(1000, min(int(args.get("max_chars") or 20000), 40000))
+        size = max(1000, min(int(args.get("max_chars") or FILE_READ_CHARS), FILE_READ_CHARS))
         if not name:
             raise ToolError("name fehlt.")
 
@@ -765,7 +765,7 @@ class ContextToolbox:
                 "knowledge_read",
                 "Eine Datei des Projektkontexts lesen (ab einer Zeile, bis max_chars). Name wie im Inhaltsverzeichnis, ein eindeutiges Stück genügt.",
                 {"type": "object", "properties": {"name": {"type": "string"}, "first_line": {"type": "integer"}, "max_chars": {"type": "integer"}}, "required": ["name"]},
-                self.knowledge_read,
+                self.knowledge_read, huge=True,
             ))
         in_project = bool(self.project_id and self.store.project_chats(self.profile_id, self.project_id, self.chat_id, 1))
         elsewhere = self.memory_enabled and self.store.has_other_chats(self.profile_id, self.chat_id)

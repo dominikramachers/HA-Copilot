@@ -35,7 +35,7 @@ from .backend import (
     message_stamp,
     turn_limit_message,
 )
-from .ha_tools import ToolError, ToolResult, ToolSpec
+from .ha_tools import FILE_RESULT_CHARS, ToolError, ToolResult, ToolSpec
 from .taskcheck import TaskState
 from .i18n import tr
 
@@ -279,7 +279,7 @@ class OpenAIBackend:
                         if isinstance(result, ToolResult):
                             for data, mime in result.images:
                                 images.append({"type": "input_image", "image_url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"})
-                        limit = RESULT_LIMIT_BIG if spec.big else RESULT_LIMIT
+                        limit = FILE_RESULT_CHARS if spec.huge else RESULT_LIMIT_BIG if spec.big else RESULT_LIMIT
                         if len(text) > limit:
                             text = text[:limit] + f"\n… (gekürzt, {len(text) - limit} Zeichen weggelassen)"
                     except ToolError as exc:

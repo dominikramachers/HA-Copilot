@@ -16,7 +16,7 @@ from typing import Any
 
 from .i18n import tr
 from .github_api import GithubApi, GithubError, RepoPolicy, parse_repo
-from .ha_tools import ToolError, ToolSpec, rarely
+from .ha_tools import FILE_READ_CHARS, ToolError, ToolSpec, rarely
 
 log = logging.getLogger("copilot.github")
 
@@ -314,7 +314,7 @@ class GithubToolbox:
         path = str(args.get("path") or "").strip().strip("/")
         ref = str(args.get("ref") or "").strip()
         first = max(1, int(args.get("first_line") or 1))
-        size = max(1000, min(int(args.get("max_chars") or 20000), MAX_OUTPUT - 2000))  # Rest für Kopf und „Weiter mit …“
+        size = max(1000, min(int(args.get("max_chars") or FILE_READ_CHARS), FILE_READ_CHARS))
         if not path or _PATH_BAD.search(path):
             raise ToolError("path fehlt oder ist ungültig.")
 
@@ -756,8 +756,8 @@ class GithubToolbox:
             ToolSpec("github_repo_info", "Überblick über ein Repository: Beschreibung, Hauptzweig, Sprachen, offene Issues, Rechte des Tokens.", obj({"repo": repo}, ["repo"]), self.repo_info),
             ToolSpec("github_tree", "Ordnerinhalt eines Repositories anzeigen (path leer = Wurzel); mit recursive=true alle Dateien (path schränkt ein).",
                      obj({"repo": repo, "path": {"type": "string"}, "ref": {"type": "string", "description": "Zweig, Tag oder Commit; leer = Hauptzweig"}, "recursive": {"type": "boolean"}}, ["repo"]), self.tree),
-            ToolSpec("github_read_file", "Eine Textdatei aus einem Repository lesen (ab einer Zeile, bis max_chars).",
-                     obj({"repo": repo, "path": {"type": "string"}, "ref": {"type": "string"}, "first_line": {"type": "integer"}, "max_chars": {"type": "integer"}}, ["repo", "path"]), self.read_file),
+            ToolSpec("github_read_file", "Eine Textdatei aus einem Repository lesen: ohne max_chars die ganze Datei (sehr große in Teilen, ab first_line).",
+                     obj({"repo": repo, "path": {"type": "string"}, "ref": {"type": "string"}, "first_line": {"type": "integer"}, "max_chars": {"type": "integer"}}, ["repo", "path"]), self.read_file, huge=True),
             ToolSpec("github_search_code", "Im Code eines Repositories suchen (liefert Dateien mit Fundstellen).", obj({"repo": repo, "query": {"type": "string"}}, ["repo", "query"]), self.search_code),
             ToolSpec("github_list", "Listen: issues, pulls, commits, branches, tags, releases oder runs (Workflow-Läufe) eines Repositories. state: open, closed, all.",
                      obj({"repo": repo, "kind": {"type": "string", "enum": list(LIST_KINDS)}, "state": {"type": "string"}, "branch": {"type": "string"}, "limit": {"type": "integer"}}, ["repo", "kind"]), self.list_items),

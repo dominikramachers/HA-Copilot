@@ -24,10 +24,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .ha_tools import ToolError
+from .ha_tools import FILE_RESULT_CHARS, ToolError
 
 MAX_EDIT_BYTES = 25 * 1024 * 1024
-MAX_READ_CHARS = 50_000
+MAX_READ_CHARS = 50_000  # Office und PDF; Textdateien (Code) gehen ganz (FILE_RESULT_CHARS)
 MAX_OPERATIONS = 200
 MAX_CELLS = 50_000
 KINDS = ("text", "docx", "xlsx", "pptx", "pdf")
@@ -170,7 +170,7 @@ def read_text(data: bytes, part: Any) -> str:
     width = len(str(end))
     shown = [f"{n:>{width}} | {lines[n - 1]}" for n in range(start, end + 1)]
     head = f"Textdatei, {len(lines)} Zeilen, {fmt.encoding}{' mit BOM' if fmt.bom else ''}, {'CRLF' if fmt.crlf else 'LF'}-Zeilenenden. Zeilen {start}–{end}:"
-    return head + "\n" + _cut(shown, MAX_READ_CHARS, f'Mit part="{start + len(shown) // 2}-…" gezielt weiterlesen')
+    return head + "\n" + _cut(shown, FILE_RESULT_CHARS - 1_000, f'Mit part="{start + len(shown) // 2}-…" gezielt weiterlesen')
 
 
 def edit_text(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[str]]:

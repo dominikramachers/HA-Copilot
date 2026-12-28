@@ -23,7 +23,7 @@ from .images import MAX_PROFILE_BYTES, ImageError, check_svg, slug
 
 KINDS = ("html", "svg", "markdown", "code", "mermaid")
 TITLE_MAX = 80
-CONTENT_MAX = 150_000
+CONTENT_MAX = 300_000
 MAX_PER_CHAT = 30
 MAX_EDITS = 30
 NOTE_MAX = 200
@@ -346,6 +346,6 @@ class ArtifactToolbox:
                 "artifact_read",
                 "Ein Artefakt dieses Chats lesen (aktuelle oder eine frühere Version). Nötig, wenn der Nutzer es selbst geändert haben könnte.",
                 {"type": "object", "properties": {"id": {"type": "string"}, "version": {"type": "integer"}}, "required": ["id"]},
-                self.read,
+                self.read, huge=True,
             ),
         ]
