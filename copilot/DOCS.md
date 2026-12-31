@@ -26,7 +26,7 @@ Diese Seite ist die ausführliche Referenz. Sie behandelt: Profile, Zugang über
 | `voice` | Sprechen mit der KI | Wer sprechen darf, Stimme, Aufbewahrung, eigener OpenAI-Schlüssel mit Ablaufdatum |
 | `domain` | Domain-Zugang (Entra) | Öffentliche Adresse, Entra-Angaben mit Ablaufdatum, Anmeldedauer, vertrauenswürdige Proxys, `ha_url` |
 | `servers` | Linux-Server | Hub für Linux-Server ein/aus (`enabled`), Standard-Zugriff (`access_default`), Adresse des Hubs (`hub_address`), Meldungen des Hubs in Home Assistant (`ha_notifications`, Standard aus) |
-| `house` | Haus | Seite „Haus“ ein/aus (`enabled`), Zugriff für alle ohne eigenen Eintrag (`access_default`), Abstand der automatischen Prüfung in Stunden (`check_hours`) |
+| `house` | Haus | Seite „Haus“ ein/aus (`enabled`), Zugriff für alle ohne eigenen Eintrag (`access_default`), Abstand der automatischen Prüfung in Stunden (`check_hours`), neue Befunde aufs Handy (`notify`) |
 | `look` | Personalisierung | App-Name, Sprache, Anmeldeseite, Logo, Theme |
 | `global` | Globale Einstellungen | `restore_snapshot`, `export_database` |
 
@@ -394,6 +394,9 @@ Die Seite „Haus“ in der Seitenleiste zeigt, wo es in Home Assistant gerade h
 | Automation fehlgeschlagen | der letzte Lauf endete mit einem Fehler | Dringend |
 | Reparatur | von Home Assistant gemeldet | je nach Meldung |
 | Update verfügbar | Update-Entität ist `on` | Hinweis |
+| Fehlende Entitäten | eine Automation, ein Skript, eine Szene oder ein Dashboard nennt eine Entität, die es nicht gibt | Dringend bei eingeschalteten Automationen, sonst Prüfen; nur in Vorlagen genannt: Hinweis |
+
+Für die Suche nach fehlenden Entitäten liest der Haus-Check die Konfigurationen aller Automationen, Skripte, Szenen und Dashboards. Entitäten, die nur in Vorlagen (Templates) stehen, lassen sich nicht sicher erkennen und sind entsprechend gekennzeichnet. Blueprints, YAML-Dateien und Karten, die ihre Entitäten selbst zusammensuchen, werden dabei nicht vollständig erfasst.
 
 Die Begleit-App auf Handys (`mobile_app`) zählt nicht als ausgefallenes Gerät. Ist eine Abfrage nicht möglich (zum Beispiel Automationsläufe), nennt die Seite das.
 
@@ -417,13 +420,31 @@ house:
   enabled: true
   access_default: "off"
   check_hours: 6        # 1 bis 168
+  notify: true          # neue Befunde aufs Handy
 users:
   profiles:
     - name: Sina
       house_access: view
 ```
 
-Meldungen aufs Handy bei neuen Befunden gibt es noch nicht.
+### Meldungen aufs Handy
+
+Findet eine Prüfung etwas Neues, geht **eine** gebündelte Meldung (Anzahl und die ersten drei Befunde) aufs Handy aller Personen mit `manage`. Wer nur ansehen darf oder keinen Zugriff hat, bekommt nichts. Antippen öffnet die Seite „Haus“ (dafür braucht es die eigene Domain bzw. den App-Zugang wie bei den anderen Meldungen).
+
+- Die allererste Prüfung merkt sich nur den Bestand und meldet nichts.
+- Nicht gemeldet werden ignorierte Befunde und reines Aufräumen. Ein Befund zählt erst wieder als neu, wenn er länger als 24 Stunden verschwunden war.
+- Es gelten die eigenen Einstellungen unter Benachrichtigungen (Geräte, Ruhe). Wer die Oberfläche gerade offen hat, bekommt keine Meldung.
+- `house.notify: false` schaltet diese Meldungen für alle ab.
+
+### Updates vor dem Aktualisieren prüfen
+
+Der Reiter „Updates“ listet die offenen Updates. **Prüfen** (nur `manage`) holt die Versionshinweise (aus Home Assistant oder von der Seite, auf die das Update verweist) und lässt die KI sie mit dem vergleichen, was die Installation benutzt: Integrationen, Aktionen, Auslöser, Bedingungen und Kartenarten. Übergeben werden nur diese Namen, keine Werte. Das Ergebnis lautet **Nichts gefunden**, **Vorher ansehen** oder **Anpassen nötig**, mit kurzer Begründung, und gilt für genau diese Version.
+
+- Die Prüfung läuft nur auf Knopfdruck, nutzt das Standardmodell der Person und zählt zu ihrer Nutzung.
+- Versionshinweise sind fremder Inhalt: Die Anfrage läuft ohne Werkzeuge, die Antwort wird nur angezeigt. „Im Chat ansehen“ legt sie in einen neuen Chat, den du selbst abschickst.
+- Sind keine Versionshinweise abrufbar, gibt es keine Einschätzung.
+- „Nichts gefunden“ ist keine Garantie: Geprüft werden nur die Hinweise zur neuesten Version, nicht die zu übersprungenen Zwischenversionen, und sehr lange Hinweise werden gekürzt.
+- Installiert wird hier nichts.
 
 ### Änderungen der KI
 

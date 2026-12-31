@@ -230,12 +230,14 @@ class Notifier:
 
     # ------------------------------------------------------------ Senden
 
-    def _link(self, chat_id: str = "") -> str:
+    def _link(self, chat_id: str = "", view: str = "") -> str:
         """Wohin ein Tipp auf die Meldung führt: über die eigene Domain direkt in den Chat, sonst in den Copilot in Home Assistant
         (dort öffnet die Oberfläche beim Start selbst den Chat, in dem eine Rückfrage wartet)."""
         base = self.settings.public_base_url
         if base:
-            return f"{base}/new?chat={chat_id}" if chat_id else base
+            if chat_id:
+                return f"{base}/new?chat={chat_id}"
+            return f"{base}/new?view={view}" if view else base
         host = _INGRESS_HOST_RE.match(os.environ.get("HOSTNAME", ""))
         return f"/hassio/ingress/{host.group(1)}_copilot" if host else ""
 
@@ -361,15 +363,19 @@ class Notifier:
             except HaApiError as exc:
                 log.info("Meldung auf %s nicht entfernt: %s", device, exc)
 
-    def spawn_text(self, profile: Profile, tag: str, title: str, message: str, *, fallback: Callable[[], Awaitable[None]] | None = None) -> None:
+    def spawn_text(
+        self, profile: Profile, tag: str, title: str, message: str, *, fallback: Callable[[], Awaitable[None]] | None = None, view: str = "",
+    ) -> None:
         """Im Hintergrund: einen Hinweis aufs Handy schicken, falls die Person die Oberfläche gerade nicht offen hat."""
-        task = asyncio.ensure_future(self._text_then_fallback(profile, tag, title, message, fallback))
+        task = asyncio.ensure_future(self._text_then_fallback(profile, tag, title, message, fallback, view))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _text_then_fallback(self, profile: Profile, tag: str, title: str, message: str, fallback: Callable[[], Awaitable[None]] | None) -> None:
+    async def _text_then_fallback(
+        self, profile: Profile, tag: str, title: str, message: str, fallback: Callable[[], Awaitable[None]] | None, view: str = "",
+    ) -> None:
         try:
-            result = await self.announce_text(profile, tag, title, message)
+            result = await self.announce_text(profile, tag, title, message, view=view)
             if result == "nodevice" and fallback is not None:
                 await fallback()
         except asyncio.CancelledError:
@@ -377,7 +383,7 @@ class Notifier:
         except Exception:
             log.warning("Hinweis aufs Handy fehlgeschlagen", exc_info=True)
 
-    async def announce_text(self, profile: Profile, tag: str, title: str, message: str) -> str:
+    async def announce_text(self, profile: Profile, tag: str, title: str, message: str, *, view: str = "") -> str:
         """Hinweis ohne Chat (zum Beispiel „Ein Server wartet“). Ergebnis: ``sent`` (rausgegangen), ``present`` (die Person ist in der
         Oberfläche, nichts nötig), ``off`` (Meldungen ausgeschaltet) oder ``nodevice`` (kein Gerät oder Home Assistant nicht erreichbar)."""
         if not self.enabled(profile):
@@ -392,7 +398,7 @@ class Notifier:
         if not devices:
             return "nodevice"
         data: dict[str, Any] = {"tag": tag, "group": "copilot"}
-        if link := self._link():
+        if link := self._link(view=view):
             data.update(url=link, clickAction=link)
         icon = await self.push_icon()
         if icon:

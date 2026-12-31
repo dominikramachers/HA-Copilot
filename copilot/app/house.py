@@ -3,6 +3,9 @@
 Sieht regelmäßig und auf Knopfdruck nach, wo es in Home Assistant hakt, ganz ohne KI-Aufruf und nur mit lesenden Abfragen.
 Das Ergebnis liegt als JSON in ``app_state``; die Texte dazu baut die Oberfläche (``static/house.js``), hier stehen nur
 Fakten (Art, Name, Anzahl, Entitäten). „Ignorieren“ merkt sich die Kennung eines Befunds, dauerhaft oder befristet.
+Neu dazugekommene Befunde meldet ``on_new`` (aufs Handy aller, die verwalten dürfen, siehe ``main.py``).
+
+Verweise auf Entitäten, die es nicht gibt, sucht ``house_refs.py``.
 
 * ``collect`` holt die Rohdaten, ``build_findings`` macht daraus Befunde (reine Funktion, gut testbar).
 * ``HouseCheck`` verwaltet Lauf, Zeitplan, Ergebnis und die ignorierten Befunde.
@@ -15,16 +18,21 @@ import logging
 import re
 import time
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
 
+from . import house_refs
 from .db import Store
 from .ha_client import HaApi, HaApiError
+from .i18n import tr
 
 log = logging.getLogger("copilot.house")
 
 STATE_KEY = "house_check"
 IGNORE_KEY = "house_ignored"
+SEEN_KEY = "house_seen"
+SEEN_SECONDS = 86400  # erst nach so langer Abwesenheit gilt ein Befund wieder als neu (wackelnde Geräte melden sich nicht ständig)
 QUERY_TIMEOUT = 40.0
 UNAVAILABLE_SECONDS = 1800  # erst was so lange fehlt, ist ein Befund (kurze Aussetzer und Neustarts zählen nicht)
 BATTERY_LOW = 20
@@ -156,6 +164,25 @@ def build_findings(data: dict[str, Any], now: float) -> tuple[list[dict[str, Any
             error=_text(trace.get("error"), 300), when=int(trace["_start"]) or None, entities=[state["entity_id"]],
         ))
 
+    # --- Verweise auf Entitäten, die es nicht gibt
+    known = {s["entity_id"] for s in states} | set(registry)
+    domains = house_refs.CORE_DOMAINS | {eid.split(".", 1)[0] for eid in known}
+    parsed = [(item, house_refs.references(item.get("config"), domains)) for item in data.get("configs") or []]
+    for _item, (_certain, _unsure, created) in parsed:
+        known |= created
+    for item, (certain, unsure, _created) in parsed:
+        gone_refs, maybe = sorted(certain - known), sorted(unsure - known)
+        if not gone_refs and not maybe:
+            continue
+        if not gone_refs:
+            severity = "hint"  # nur in Vorlagen genannt: nie dringend
+        else:
+            severity = "urgent" if item["source"] == "automation" and item.get("active") else "check"
+        out.append(_finding(
+            f"ref:{item['source']}:{item['ident']}", "reference", severity, _text(item.get("name")), source=item["source"],
+            count=len(gone_refs) + len(maybe), entities=gone_refs[:ENTITY_SAMPLE], unsure=maybe[:ENTITY_SAMPLE],
+        ))
+
     # --- Reparaturen, die Home Assistant selbst meldet
     titles = data.get("issue_titles") or {}
     repairs = 0
@@ -223,10 +250,31 @@ async def collect(ha: HaApi, language: str) -> dict[str, Any]:
         found, _ = await _try(ha, {"type": "frontend/get_translations", "language": language, "category": "issues"}, {})
         titles = found.get("resources") or {} if isinstance(found, dict) else {}
     missing = [name for name, fine in (("devices", devices_ok), ("automations", traces_ok), ("repairs", issues_ok)) if not fine]
+    configs, complete = await house_refs.load(ha, [s for s in states if isinstance(s, dict)], QUERY_TIMEOUT)
+    if not complete:
+        missing.append("references")
     return {
         "states": states, "entities": entities, "devices": devices, "areas": areas, "traces": traces,
-        "issues": issues or [], "issue_titles": titles, "missing": missing,
+        "issues": issues or [], "issue_titles": titles, "configs": configs, "missing": missing,
     }
+
+
+def headline(f: dict[str, Any]) -> str:
+    """Kurze Zeile zu einem Befund für die Meldung aufs Handy (die Oberfläche formuliert selbst, siehe ``house.js``)."""
+    kind, name = f.get("kind"), f.get("name") or tr("Standard")
+    if kind == "device":
+        return tr("{name} nicht erreichbar", name=name)
+    if kind == "loose":
+        return tr("Entitäten ohne Gerät nicht erreichbar ({name})", name=name)
+    if kind == "battery":
+        return tr("Batterie schwach: {name}", name=name)
+    if kind == "automation":
+        return tr("Automation „{name}“ ist fehlgeschlagen", name=name)
+    if kind == "update":
+        return tr("Update verfügbar: {name}", name=name)
+    if kind == "reference":
+        return tr("Fehlende Entitäten in „{name}“", name=name)
+    return str(name)
 
 
 class HouseCheck:
@@ -239,6 +287,7 @@ class HouseCheck:
         self._lock = asyncio.Lock()
         self._failed = False
         self._attempt = 0.0
+        self.on_new: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None
 
     def _load(self, key: str) -> dict[str, Any]:
         try:
@@ -281,7 +330,29 @@ class HouseCheck:
                 "checked_at": int(time.time()), "findings": findings, "ok": ok, "missing": data["missing"],
             }, ensure_ascii=False))
             self._prune_ignored({f["id"] for f in findings})
+            new = self.fresh(findings)
+            if new and self.on_new is not None:
+                try:
+                    await self.on_new(new)
+                except Exception:
+                    log.warning("Haus-Check: Meldung nicht möglich", exc_info=True)
             return True
+
+    def fresh(self, findings: list[dict[str, Any]], now: float | None = None) -> list[dict[str, Any]]:
+        """Seit der letzten Prüfung neu dazugekommen (ohne Ignoriertes und reines Aufräumen). Die allererste Prüfung
+        merkt sich nur den Bestand, damit nicht alles auf einmal gemeldet wird."""
+        now = time.time() if now is None else now
+        first = self.store.state_get(SEEN_KEY) is None
+        saved = self._load(SEEN_KEY)
+        last = saved.get("at") or 0
+        present = {f["id"] for f in findings}
+        # Bekannt bleibt, was beim letzten Lauf da war oder erst seit Kurzem fehlt (auch nach langer Pause des Add-ons)
+        seen = {k: v for k, v in (saved.get("ids") or {}).items() if isinstance(v, int) and (v >= last or now - v < SEEN_SECONDS)}
+        ignored = self._ignored()
+        new = [f for f in findings if f["id"] not in seen and f["id"] not in ignored and f["severity"] != "cleanup"]
+        seen.update(dict.fromkeys(present, int(now)))
+        self.store.state_set(SEEN_KEY, json.dumps({"at": int(now), "ids": seen}))
+        return [] if first else new
 
     # ------------------------------------------------------------ Ignorieren
 
@@ -298,7 +369,7 @@ class HouseCheck:
         self.store.state_set(IGNORE_KEY, json.dumps(ignored))
 
     def ignore(self, ident: str, days: int = 0) -> bool:
-        if not re.fullmatch(r"(device|loose|orphan|battery|automation|repair|update):[^\x00-\x1f]{1,300}", ident):
+        if not re.fullmatch(r"(device|loose|orphan|battery|automation|repair|update|ref):[^\x00-\x1f]{1,300}", ident):
             return False
         if ident not in {f["id"] for f in self._load(STATE_KEY).get("findings") or []}:
             return False

@@ -948,5 +948,17 @@
  "Home Assistant ist gerade nicht erreichbar.": "Home Assistant is not reachable right now.",
  "Dafür brauchst du Schreibrechte in Home Assistant.": "You need write access to Home Assistant for this.",
  "Diese Änderung lässt sich nicht zurücknehmen.": "This change can't be undone.",
- "Home Assistant hat das Zurücknehmen nicht angenommen. Es wurde nichts geändert.": "Home Assistant did not accept the undo. Nothing was changed."
+ "Home Assistant hat das Zurücknehmen nicht angenommen. Es wurde nichts geändert.": "Home Assistant did not accept the undo. Nothing was changed.",
+ "Automation „{name}“ ist fehlgeschlagen": "Automation “{name}” failed",
+ "Batterie schwach: {name}": "Low battery: {name}",
+ "Die KI hat keine verwertbare Einschätzung geliefert. Versuch es noch einmal.": "The AI did not return a usable assessment. Please try again.",
+ "Die KI ist gerade nicht verfügbar.": "The AI is not available right now.",
+ "Die Prüfung hat zu lange gedauert.": "The check took too long.",
+ "Entitäten ohne Gerät nicht erreichbar ({name})": "Entities without a device are unavailable ({name})",
+ "Fehlende Entitäten in „{name}“": "Missing entities in “{name}”",
+ "Haus: 1 neuer Befund": "Home: 1 new finding",
+ "Haus: {n} neue Befunde": "Home: {n} new findings",
+ "Update verfügbar: {name}": "Update available: {name}",
+ "und {n} weitere": "and {n} more",
+ "{name} nicht erreichbar": "{name} is unavailable"
 }

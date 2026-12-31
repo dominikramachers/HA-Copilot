@@ -451,6 +451,10 @@ class OpenAIBackend:
                 raise map_openai_error(response.status_code, payload, model=model, retry_after=_retry_after(response.headers))
         raise BackendError(tr("Unbekannter Fehler bei OpenAI."))
 
+    async def advise(self, system: str, prompt: str, model: str | None = None) -> str:
+        """Eine einzelne Einschätzung ohne Werkzeuge (Update-Berater); wirft ``BackendError``."""
+        return await self._complete(prompt, system, model or self._model)
+
     async def title(self, user_text: str, answer: str, model: str | None = None, on_usage: Callable[[int], None] | None = None) -> str | None:
         prompt = (
             "Nachricht des Nutzers:\n" + user_text[:1500]

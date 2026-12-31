@@ -1,11 +1,20 @@
 "use strict";
 // Seite „Haus“: Befunde des Haus-Checks ansehen, erklären oder beheben lassen (im Chat) und ignorieren; dazu der Reiter
-// „Änderungen“ mit dem Protokoll dessen, was die KI an Home Assistant geändert hat (vergleichen und zurücknehmen).
+// „Änderungen“ mit dem Protokoll dessen, was die KI an Home Assistant geändert hat (vergleichen und zurücknehmen), und
+// der Reiter „Updates“: offene Updates vor dem Aktualisieren mit der eigenen Installation vergleichen lassen.
 // Befunde und Einträge kommen als Fakten vom Server (house.py, changes.py); die Sätze dazu entstehen hier.
 
 const houseUi = {
   data: null, filter: "all", ignoring: "", open: new Set(), busy: false, error: "",
   tab: "check", log: null, logError: "", kind: "all", actor: "", diffs: new Map(), undoing: 0,
+  updates: null, updatesError: "", checking: "",
+};
+
+const HOUSE_VERDICTS = {
+  none: ["ok", () => tr("Nichts gefunden")],
+  look: ["check", () => tr("Vorher ansehen")],
+  adapt: ["urgent", () => tr("Anpassen nötig")],
+  nonotes: ["hint", () => tr("Keine Versionshinweise")],
 };
 
 const HOUSE_KINDS = {
@@ -45,6 +54,7 @@ function houseTitle(f) {
   if (f.kind === "battery") return tr("Batterie schwach: {0}", f.name);
   if (f.kind === "automation") return tr("Automation „{0}“ ist fehlgeschlagen", f.name);
   if (f.kind === "update") return tr("Update verfügbar: {0}", f.name);
+  if (f.kind === "reference") return tr("Fehlende Entitäten in „{0}“", f.name || tr("Standard"));
   return f.name;
 }
 
@@ -64,6 +74,14 @@ function houseText(f) {
   }
   if (f.kind === "repair") return tr("Home Assistant meldet eine Reparatur ({0}).", f.integration);
   if (f.kind === "update") return `${f.installed || "?"} → ${f.latest || "?"}`;
+  if (f.kind === "reference") {
+    const unsure = f.unsure || [];
+    const gone = f.count - unsure.length;
+    const parts = [tr("{0} „{1}“.", (HOUSE_KINDS[f.source] || HOUSE_KINDS.other)(), f.name || tr("Standard"))];
+    if (gone > 0) parts.push(trn(gone, "1 genannte Entität gibt es nicht.", "{0} genannte Entitäten gibt es nicht."));
+    if (unsure.length) parts.push(tr("Nur in Vorlagen genannt, bitte selbst prüfen: {0}.", unsure.join(", ")));
+    return parts.join(" ");
+  }
   return "";
 }
 
@@ -73,7 +91,10 @@ function houseAsk(f, fix) {
     fix ? tr("Behebe diesen Befund aus dem Haus-Check: {0}", houseTitle(f)) : tr("Erkläre mir diesen Befund aus dem Haus-Check: {0}", houseTitle(f)),
     houseText(f),
   ];
-  if (f.entities?.length) lines.push(tr("Betroffene Entitäten: {0}", f.entities.join(", ")));
+  if (f.entities?.length) {
+    const list = f.entities.join(", ");
+    lines.push(f.kind === "reference" ? tr("Fehlende Entitäten: {0}", list) : tr("Betroffene Entitäten: {0}", list));
+  }
   lines.push(fix
     ? tr("Prüfe zuerst die Ursache, schlage mir dann die Änderung vor und führe sie erst nach meiner Freigabe aus.")
     : tr("Sieh dir Zustände, Verlauf und Protokoll an und nenne die wahrscheinliche Ursache. Ändere nichts."));
@@ -127,7 +148,9 @@ function houseCard(f, data) {
     const details = node("details", "house-entities");
     details.open = houseUi.open.has(f.id);
     details.addEventListener("toggle", () => { if (details.open) houseUi.open.add(f.id); else houseUi.open.delete(f.id); });
-    details.append(node("summary", "", tr("Betroffene Entitäten")), node("p", "", f.entities.join(", ") + (f.count > f.entities.length ? " …" : "")));
+    const named = f.kind === "reference" ? f.count - (f.unsure?.length || 0) : f.count;
+    const label = f.kind === "reference" ? tr("Fehlende Entitäten") : tr("Betroffene Entitäten");
+    details.append(node("summary", "", label), node("p", "", f.entities.join(", ") + (named > f.entities.length ? " …" : "")));
     body.append(details);
   }
   const actions = node("div", "house-actions");
@@ -173,7 +196,7 @@ function houseTabs() {
   const bar = node("div", "skills-bar");
   const tabs = node("div", "skills-tabs");
   tabs.setAttribute("role", "tablist");
-  for (const [id, label] of [["check", tr("Haus-Check")], ["changes", tr("Änderungen")]]) {
+  for (const [id, label] of [["check", tr("Haus-Check")], ["updates", tr("Updates")], ["changes", tr("Änderungen")]]) {
     const tab = houseButton(label, "skills-tab", () => { showHouseTab(id).catch(() => {}); });
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-selected", String(houseUi.tab === id));
@@ -188,6 +211,107 @@ async function showHouseTab(tab) {
   rememberDetail(tab);
   renderHouse();
   if (tab === "changes") await loadHouseLog();
+  if (tab === "updates") await loadHouseUpdates();
+}
+
+async function loadHouseUpdates() {
+  try {
+    houseUi.updates = await api("api/house/updates");
+    houseUi.updatesError = "";
+  } catch (err) {
+    houseUi.updatesError = errorText(err, tr("Die Updates sind gerade nicht abrufbar."));
+  }
+  if (state.view === "house") renderHouse();
+}
+
+async function houseCheckUpdate(update) {
+  if (houseUi.checking) return;
+  houseUi.checking = update.entity_id;
+  renderHouse();
+  try {
+    houseUi.updates = await api("api/house/updates/check", { method: "POST", body: JSON.stringify({ entity_id: update.entity_id }) });
+  } catch (err) {
+    toast(errorText(err, tr("Die Prüfung hat nicht geklappt.")));
+  }
+  houseUi.checking = "";
+  if (state.view === "house") renderHouse();
+}
+
+// Wie beim Befund: Die Frage liegt im neuen Chat, gesendet wird sie erst von der Person.
+function houseAskUpdate(update) {
+  const result = update.result;
+  const lines = [
+    tr("Schau dir mit mir dieses Update an: {0} ({1} → {2})", update.name, update.installed || "?", update.latest || "?"),
+    result.reason,
+    result.affected.length ? tr("Betrifft: {0}", result.affected.join(", ")) : "",
+    tr("Prüfe, was bei mir angepasst werden muss, und ändere nichts ohne meine Freigabe."),
+  ];
+  startNew();
+  $("input").value = lines.filter(Boolean).join("\n");
+  autosize();
+  stashDraft();
+}
+
+function houseUpdateCard(update, data) {
+  const card = node("article", "house-card");
+  const body = node("div", "house-body");
+  const head = node("div", "house-head");
+  const result = update.result;
+  if (result) {
+    const [tone, label] = HOUSE_VERDICTS[result.verdict] || HOUSE_VERDICTS.look;
+    head.append(node("span", `house-sev ${tone}`, label()));
+  }
+  head.append(node("h3", "", update.name));
+  body.append(head, node("p", "house-text", `${update.installed || "?"} → ${update.latest || "?"}`));
+  if (result) {
+    if (result.reason) body.append(node("p", "house-reason", result.reason));
+    if (result.affected.length) body.append(node("p", "house-text", tr("Betrifft: {0}", result.affected.join(", "))));
+    if (result.verdict === "nonotes") body.append(node("p", "house-text", tr("Zu diesem Update waren keine Versionshinweise abrufbar, deshalb gibt es keine Einschätzung.")));
+    const meta = [tr("Geprüft {0}.", houseTime(result.checked_at))];
+    if (result.source) meta.push(result.source === "home_assistant" ? tr("Quelle: Hinweise aus Home Assistant.") : tr("Quelle: Seite zum Update."));
+    body.append(node("p", "house-text", meta.join(" ")));
+  }
+  if (update.release_url) {
+    const link = node("a", "house-link", tr("Versionshinweise öffnen"));
+    link.href = update.release_url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    body.append(link);
+  }
+  const actions = node("div", "house-actions");
+  if (data.can_explain && (result?.verdict === "look" || result?.verdict === "adapt")) {
+    actions.append(houseButton(tr("Im Chat ansehen"), "house-btn", () => houseAskUpdate(update)));
+  }
+  if (data.can_check) {
+    const busy = houseUi.checking === update.entity_id;
+    const label = busy ? tr("Prüfe …") : result ? tr("Erneut prüfen") : tr("Prüfen");
+    const check = houseButton(label, result ? "house-btn quiet" : "house-btn primary", () => { houseCheckUpdate(update).catch(() => {}); });
+    check.disabled = Boolean(houseUi.checking);
+    actions.append(check);
+  }
+  card.append(body, actions);
+  return card;
+}
+
+function renderHouseUpdates(wrap) {
+  const data = houseUi.updates;
+  skillHead(wrap, tr("Haus"), tr("Vor dem Aktualisieren: Trifft ein Update etwas, das du benutzt? Installiert wird hier nichts."));
+  wrap.append(houseTabs());
+  if (!data) {
+    wrap.append(node("p", "skills-status", houseUi.updatesError || tr("Lade …")));
+    return;
+  }
+  if (houseUi.updatesError) wrap.append(node("p", "house-warn", houseUi.updatesError));
+  if (!data.updates.length) {
+    wrap.append(node("p", "house-empty", tr("Keine offenen Updates.")));
+    return;
+  }
+  wrap.append(node("p", "skills-status", data.can_check
+    ? tr("Beim Prüfen liest die KI die Versionshinweise. Das zählt zu deiner Nutzung.")
+    : tr("Du kannst die Ergebnisse nur ansehen.")));
+  const list = node("div", "house-list");
+  for (const update of data.updates) list.append(houseUpdateCard(update, data));
+  wrap.append(list, node("p", "skills-status", tr("„Nichts gefunden“ ist keine Garantie: Geprüft werden nur die Hinweise zur neuesten Version.")));
 }
 
 async function loadHouseLog() {
@@ -355,6 +479,10 @@ function renderHouse() {
     renderHouseLog(wrap);
     return;
   }
+  if (houseUi.tab === "updates") {
+    renderHouseUpdates(wrap);
+    return;
+  }
   const check = houseButton(houseUi.busy ? tr("Prüfe …") : tr("Jetzt prüfen"), "pill ghost", () => { houseCheckNow(); });
   check.disabled = houseUi.busy || !data;
   skillHead(wrap, tr("Haus"), tr("Wo es in Home Assistant gerade hakt. Geprüft wird ohne KI und ohne etwas zu ändern."), check);
@@ -368,7 +496,10 @@ function renderHouse() {
   if (data.level !== "manage") status.push(tr("Du kannst die Befunde nur ansehen."));
   wrap.append(node("p", "skills-status", status.join(" ")));
   if (data.failed) wrap.append(node("p", "house-warn", tr("Die letzte Prüfung ist fehlgeschlagen; du siehst den Stand davor.")));
-  const missing = { devices: tr("Gerätenamen"), automations: tr("Automationsläufe"), repairs: tr("Reparaturen") };
+  const missing = {
+    devices: tr("Gerätenamen"), automations: tr("Automationsläufe"), repairs: tr("Reparaturen"),
+    references: tr("Konfigurationen (Suche nach fehlenden Entitäten)"),
+  };
   if (data.missing?.length) wrap.append(node("p", "house-warn", tr("Nicht abrufbar war: {0}.", data.missing.map((m) => missing[m] || m).join(", "))));
 
   const open = data.findings.filter((f) => !f.ignored);
@@ -410,7 +541,7 @@ async function openHouse(tab = "check") {
   houseUi.filter = "all";
   houseUi.kind = "all";
   houseUi.actor = "";
-  houseUi.tab = tab === "changes" ? "changes" : "check";
+  houseUi.tab = ["changes", "updates"].includes(tab) ? tab : "check";
   rememberDetail(houseUi.tab);
   houseUi.ignoring = "";
   houseUi.error = "";
@@ -425,4 +556,5 @@ async function openHouse(tab = "check") {
   renderHouse();
   $("house").scrollTop = 0;
   if (houseUi.tab === "changes") await loadHouseLog();
+  if (houseUi.tab === "updates") await loadHouseUpdates();
 }

@@ -447,6 +447,9 @@ class EchoBackend:
     async def title(self, user_text: str, answer: str) -> str | None:
         return clean_title(" ".join(user_text.split()[:5]))
 
+    async def advise(self, system: str, prompt: str, model: str | None = None) -> str:
+        return '{"verdict": "look", "reason": "Beispielergebnis des Testmodus.", "affected": []}'
+
     async def describe_style(self, text: str) -> str | None:
         return stylelib.clean("Schreibe knapp und sachlich in kurzen Sätzen. (Beispielbeschreibung des Testmodus.)") if text.strip() else None
 
@@ -956,6 +959,10 @@ class ClaudeSdkBackend:
                     if msg.is_error:
                         raise BackendError(map_error(None, msg.api_error_status))
         return got
+
+    async def advise(self, system: str, prompt: str, model: str | None = None) -> str:
+        """Eine einzelne Einschätzung ohne Werkzeuge (Update-Berater); wirft ``BackendError``."""
+        return await self._complete(prompt, system, model or self._model, effort="medium")
 
     async def title(self, user_text: str, answer: str) -> str | None:
         prompt = (

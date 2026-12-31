@@ -3,6 +3,8 @@
 Zugriffsstufen (``main.house_level``): ``off`` sieht nichts, ``view`` sieht die Befunde und darf neu prüfen, ``manage``
 darf zusätzlich ignorieren und beheben lassen. Beheben selbst läuft im Chat und braucht dort ``ha_access: write``.
 
+Reiter „Updates“ (``house_updates.py``): Ergebnisse sehen alle mit Zugriff, prüfen lassen (kostet Kontingent) nur ``manage``.
+
 Reiter „Änderungen“ (``changes.py``): Die Liste sieht, wer die Seite sehen darf. Den Inhalt einer Änderung (Konfiguration,
 Code) sieht nur, wer ihn auch im Chat lesen dürfte (``ha_access: write``); zurücknehmen braucht zusätzlich ``manage``.
 """
@@ -16,13 +18,19 @@ from pydantic import BaseModel, Field
 from .changes import ChangeError, Journal
 from .config import Profile, Settings
 from .ha_client import HaApiError
+from .backend import BackendError
 from .house import HouseCheck
+from .house_updates import AdviceError, UpdateAdvisor
 from .i18n import tr
 from .ratelimit import RateLimiter
 
 
 class UndoBody(BaseModel):
     force: bool = False  # auch dann, wenn seither jemand anderes daran gearbeitet hat
+
+
+class AdviceBody(BaseModel):
+    entity_id: str = Field(pattern=r"^update\.[a-z0-9_]{1,200}$")
 
 
 class IgnoreBody(BaseModel):
@@ -34,7 +42,8 @@ class IgnoreBody(BaseModel):
 def register_house_routes(
     app: FastAPI, settings: Settings, house: HouseCheck | None, current_profile: Callable[..., Profile],
     write_guard: Callable[..., None], level_of: Callable[[Profile], Awaitable[str]], ha_level: Callable[[Profile], str],
-    journal: Journal | None = None,
+    journal: Journal | None = None, advisor: UpdateAdvisor | None = None,
+    ask_ai: Callable[[Profile, str, str], Awaitable[str]] | None = None,
 ) -> Callable[[Profile], Awaitable[dict]]:
     """Routen anlegen; liefert die Funktion für die Angaben in ``/api/me``."""
     check_limit = RateLimiter(6, 300)  # „Jetzt prüfen“ nicht im Sekundentakt
@@ -79,6 +88,38 @@ def register_house_routes(
         elif not house.ignore(body.id, body.days):
             raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         return await answer(profile, level)
+
+    async def update_list(profile: Profile, level: str) -> dict:
+        try:
+            updates = await advisor.overview() if advisor else []
+        except HaApiError:
+            raise HTTPException(status_code=502, detail=tr("Home Assistant ist gerade nicht erreichbar.")) from None
+        return {"updates": updates, "level": level, "can_check": level == "manage", "can_explain": ha_level(profile) != "none"}
+
+    @app.get("/api/house/updates")
+    async def house_updates(profile: Profile = Depends(current_profile)) -> dict:
+        return await update_list(profile, await need(profile))
+
+    @app.post("/api/house/updates/check", dependencies=[Depends(write_guard)])
+    async def house_update_check(body: AdviceBody, profile: Profile = Depends(current_profile)) -> dict:
+        level = await need(profile, manage=True)
+        if advisor is None or ask_ai is None:
+            raise HTTPException(status_code=502, detail=tr("Home Assistant ist gerade nicht erreichbar."))
+        if not check_limit.allow(f"advice:{profile.id}"):
+            raise HTTPException(status_code=429, detail=tr("Gerade zu viele Anfragen, bitte kurz warten"))
+        try:
+            await advisor.check(body.entity_id, lambda system, prompt: ask_ai(profile, system, prompt), profile.label)
+        except AdviceError as exc:
+            if exc.code == "missing":
+                raise HTTPException(status_code=404, detail=tr("Nicht gefunden")) from None
+            raise HTTPException(status_code=502, detail=tr("Die KI hat keine verwertbare Einschätzung geliefert. Versuch es noch einmal.")) from None
+        except BackendError as exc:
+            raise HTTPException(status_code=502, detail=exc.user_message) from None
+        except TimeoutError:
+            raise HTTPException(status_code=504, detail=tr("Die Prüfung hat zu lange gedauert.")) from None
+        except HaApiError:
+            raise HTTPException(status_code=502, detail=tr("Home Assistant ist gerade nicht erreichbar.")) from None
+        return await update_list(profile, level)
 
     def change_list(profile: Profile, level: str) -> dict:
         writes = ha_level(profile) == "write"

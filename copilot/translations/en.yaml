@@ -211,7 +211,7 @@ configuration:
         description: Addresses of reverse proxies (e.g. a Cloudflare tunnel container) whose forwarding headers may be trusted.
   house:
     name: House
-    description: 'The “House” page checks without AI where Home Assistant is stuck: unreachable devices, orphaned entries, weak batteries, failed automations, repairs and updates. It sees all devices, not only those exposed to Assist. It also lists what the AI changed.'
+    description: 'The “House” page checks without AI where Home Assistant is stuck: unreachable devices, orphaned entries, weak batteries, failed automations, repairs and updates. It sees all devices, not only those exposed to Assist. It also lists what the AI changed, and on request the AI can check open updates in advance.'
     fields:
       enabled:
         name: Enable the house check
@@ -222,6 +222,9 @@ configuration:
       check_hours:
         name: Hours between checks
         description: 'How often the check runs by itself (1–168, default 6). On the page you can also check at any time.'
+      notify:
+        name: Send new findings to the phone
+        description: 'On (default): when a check finds something new, one bundled notice goes to the phones of everyone who may manage the page (manage), not to “view”.'
   servers:
     name: Linux servers
     description: 'One central hub in the add-on where the agents of your Linux servers report in. The hub listens on port 8101 (enter a host port under the add-on''s “Network”; make it reachable only in the home network or VPN, never open it to the internet).'

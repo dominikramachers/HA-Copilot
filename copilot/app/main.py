@@ -109,8 +109,9 @@ from .server_tools import ServerToolbox
 from .github_tools import GITHUB_NOTE, GITHUB_OFF_NO_TOKEN, GITHUB_OFF_NOTE, GithubToolbox, level_text as github_level_text
 from .ha_scan import OverviewScanner
 from .changes import Journal
-from .house import HouseCheck
+from .house import HouseCheck, headline as house_headline
 from .house_routes import register_house_routes
+from .house_updates import UpdateAdvisor
 from .db import DESCRIPTION_MAX, INSTRUCTIONS_MAX, Store
 from .ha_login import HaLoginClient, HaLoginError
 from .identity import AccessDenied, Registry, resolve_entra, resolve_ingress
@@ -140,6 +141,7 @@ AGENT_BIN_DIR = Path(os.environ.get("COPILOT_AGENT_DIR", "/opt/copilot/agent-bin
 VAULT_PATH = DB_PATH.parent / "connector.key"  # Schlüssel der Konnektoren: im Datenordner, nicht im Config-Ordner und nicht in den Schnappschüssen
 TITLE_TIMEOUT = 40  # Sekunden für den automatischen Chat-Titel
 SUMMARY_TIMEOUT = 240  # Sekunden für das Zusammenfassen eines langen Verlaufs
+ADVICE_TIMEOUT = 180  # Sekunden für eine Einschätzung des Update-Beraters
 SWEEP_SECONDS = 1800  # Aufräumen der Zwischendateien des Claude-Programms
 DELETE_WORDS = ("LÖSCHEN", "DELETE")  # eines davon muss zur Sicherheit eingetippt werden, bevor alle Chats gelöscht werden (die Oberfläche zeigt das Wort ihrer Sprache)
 KEEPALIVE_SECONDS = 15  # Cloudflare trennt Verbindungen, über die ~100 s nichts fließt
@@ -1190,6 +1192,24 @@ def register_chat_routes(
             return "manage"
         return level
 
+    async def house_new(findings: list[dict]) -> None:
+        """Neue Befunde im Haus: eine gebündelte Meldung aufs Handy aller, die die Seite verwalten dürfen (nicht „nur ansehen“)."""
+        if not settings.house_notify:
+            return
+        title = tr("Haus: 1 neuer Befund") if len(findings) == 1 else tr("Haus: {n} neue Befunde", n=len(findings))
+        lines = [house_headline(f) for f in findings[:3]]
+        if len(findings) > 3:
+            lines.append(tr("und {n} weitere", n=len(findings) - 3))
+        for profile in settings.profiles:
+            level = settings.house_level(profile)
+            if level != "manage" and not profile.house_access and await is_admin(profile):
+                level = "manage"
+            if level == "manage":
+                notifier.spawn_text(profile, "copilot-house", title, "\n".join(lines), view="house")
+
+    if house is not None:
+        house.on_new = house_new
+
     if scheduler is not None:  # geplante Aufgaben dürfen die Server ansehen (nur lesen), wenn die Person es im Chat dürfte
         scheduler.server_hub = server_hub
         scheduler.server_allowed = server_allowed
@@ -1566,7 +1586,22 @@ def register_chat_routes(
         }
 
     register_server_routes(app, settings, server_hub, server_profile, write_guard)
-    house_me = register_house_routes(app, settings, house, current_profile, write_guard, house_level, ha_level, journal)
+    async def house_advise(profile: Profile, system: str, prompt: str) -> str:
+        """Eine Einschätzung des Update-Beraters: mit dem Modell der Person, auf ihr Kontingent, ohne Werkzeuge."""
+        advise = getattr(backend, "advise", None)
+        if advise is None:
+            raise BackendError(tr("Die KI ist gerade nicht verfügbar."))
+        model = concrete_model(user_default_model(profile.id))
+        if provider_of(model) != "openai" and any(i["status"] == "rejected" for i in limits.current()):
+            raise BackendError(tr("Das Nutzungslimit deines Abos ist erreicht."))
+        usagelib.bind(store, profile.id)
+        async with asyncio.timeout(ADVICE_TIMEOUT):
+            return await advise(system, prompt, model=model)
+
+    advisor = UpdateAdvisor(store, ha, settings.language) if house is not None and ha is not None else None
+    house_me = register_house_routes(
+        app, settings, house, current_profile, write_guard, house_level, ha_level, journal, advisor, house_advise,
+    )
 
     @app.get("/api/connectors")
     def connectors_list(profile: Profile = Depends(current_profile)) -> dict:

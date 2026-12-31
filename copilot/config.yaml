@@ -101,6 +101,7 @@ options:
     enabled: true
     access_default: "off"
     check_hours: 6
+    notify: true
   servers:
     enabled: false
     access_default: "off"
@@ -193,6 +194,7 @@ schema:
     enabled: bool?
     access_default: list(off|view|manage)?
     check_hours: int(1,168)?
+    notify: bool?
   servers:
     enabled: bool?
     access_default: list(on|off)?

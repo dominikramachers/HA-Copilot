@@ -1,6 +1,26 @@
 [
   {
     "de": {
+      "title": "Ich prüfe Updates vorab",
+      "text": "Auf der Seite „Haus“ kann ich nachsehen, ob ein Update etwas trifft, das du benutzt. Installieren tue ich nichts, das entscheidest du."
+    },
+    "en": {
+      "title": "I check updates in advance",
+      "text": "On the “House” page I can look whether an update affects something you use. I don't install anything, that's your decision."
+    }
+  },
+  {
+    "de": {
+      "title": "Ich melde neue Probleme",
+      "text": "Wenn ich im Haus etwas Neues finde, schreibe ich aufs Handy, falls du die Seite „Haus“ verwalten darfst. Ich merke auch, wenn etwas fehlende Geräte nennt."
+    },
+    "en": {
+      "title": "I report new problems",
+      "text": "When I find something new at home, I send a note to your phone if you manage the “House” page. I also notice when something names missing devices."
+    }
+  },
+  {
+    "de": {
       "title": "Ich kann Änderungen zurücknehmen",
       "text": "Du siehst jetzt auf der Seite „Haus“, was ich an Automationen, Dashboards und mehr geändert habe. Gefällt dir etwas nicht, holst du den Stand von vorher zurück."
     },

@@ -129,6 +129,7 @@ In der Konfigurationsdatei: `house:` mit den Feldern darunter.
 | `house.enabled` | an/aus | an | **Haus-Check einschalten.** An (Standard): es wird geprüft, die Seite „Haus“ erscheint für alle mit Zugriff. Aus: keine Prüfung, keine Seite. |
 | `house.access_default` | `off` \| `view` \| `manage` | `off` | **Standard – wer darf die Seite sehen.** Gilt für alle Benutzer ohne eigene Angabe, die keine Administratoren sind: off (Standard) = niemand, view = ansehen, manage = auch beheben und ignorieren. Administratoren haben ohne eigene Angabe immer manage. |
 | `house.check_hours` | Zahl 1 bis 168 | `6` | **Prüfabstand in Stunden.** Wie oft von selbst geprüft wird (1–168, Standard 6). Auf der Seite lässt sich jederzeit auch sofort prüfen. |
+| `house.notify` | an/aus | an | **Neue Befunde aufs Handy.** An (Standard): findet eine Prüfung etwas Neues, geht eine gebündelte Meldung an die Handys aller, die die Seite verwalten dürfen (manage), nicht an „nur ansehen“. |
 
 ## Linux-Server (`servers`)
 

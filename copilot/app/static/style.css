@@ -2031,6 +2031,10 @@ select.art-lib-project { flex: none; width: auto; min-width: 150px; max-width: 4
 .house-diff pre span.add { background: color-mix(in srgb, var(--ok, #2e9d5b) 20%, transparent); }
 .house-diff pre span.del { background: var(--danger-soft); }
 .house-diff pre span.gap { color: var(--text-2); }
+.house-sev.ok { background: color-mix(in srgb, var(--ok, #2e9d5b) 18%, transparent); color: color-mix(in srgb, var(--ok, #2e9d5b) 75%, var(--text)); }
+.house-list + .skills-status { margin-top: 10px; }
+.house-reason { margin: 6px 0 0; font-size: 14px; line-height: 1.5; }
+.house-link { display: inline-block; margin-top: 5px; font-size: 13px; color: var(--accent); }
 
 /* ---------- Hintergrund-Muster (Einstellungen → Allgemein → Design) ----------
    Ein feines, ruhiges Muster hinter dem Chat. Die Farben kommen ausschließlich aus --accent, --text und --bg, also aus dem aktiven

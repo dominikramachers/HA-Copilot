@@ -184,6 +184,7 @@ class Settings:
     house_enabled: bool = True  # aus = keine Prüfung, die Seite bleibt verborgen
     house_access_default: str = "off"  # off | view | manage, pro Benutzer überschreibbar (house_access)
     house_check_hours: int = 6  # Abstand der automatischen Prüfung
+    house_notify: bool = True  # neue Befunde aufs Handy aller, die die Seite verwalten dürfen
     servers_enabled: bool = False  # Hub einschalten (lauscht auf Port 8101); aus = kein Listener, die Seite „Server“ bleibt verborgen
     server_access_default: str = "off"  # wer auf Server zugreifen darf (on | off), pro Benutzer überschreibbar (server_access)
     server_ha_notifications: bool = False  # Meldungen des Hubs in der Glocke von Home Assistant (Server offline u. Ä.); Standard aus, Zabbix & Co. melden das schon
@@ -604,13 +605,16 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
     voice_access_default = str(voice.get("access_default") or "off").strip().lower()
     if voice_access_default not in VOICE_ACCESS_LEVELS:
         raise ConfigError("voice.access_default muss on oder off sein")
-    house = _group(raw, "house", "enabled, access_default, check_hours")
+    house = _group(raw, "house", "enabled, access_default, check_hours, notify")
     house_access_default = str(house.get("access_default") or "off").strip().lower()
     if house_access_default not in HOUSE_ACCESS_LEVELS:
         raise ConfigError("house.access_default muss off, view oder manage sein")
     house_enabled = house.get("enabled", True)
     if not isinstance(house_enabled, bool):
         raise ConfigError("house.enabled muss true oder false sein")
+    house_notify = house.get("notify", True)
+    if not isinstance(house_notify, bool):
+        raise ConfigError("house.notify muss true oder false sein")
     try:
         house_check_hours = int(house.get("check_hours", 6))
     except (TypeError, ValueError):
@@ -778,6 +782,7 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         house_enabled=house_enabled,
         house_access_default=house_access_default,
         house_check_hours=house_check_hours,
+        house_notify=house_notify,
         servers_enabled=servers_enabled,
         server_access_default=server_access_default,
         server_ha_notifications=server_ha_notifications,

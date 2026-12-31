@@ -33,6 +33,9 @@ class RouterBackend:
             async for piece in pieces:
                 yield piece
 
+    async def advise(self, system: str, prompt: str, model: str | None = None) -> str:
+        return await self._pick(model).advise(system, prompt, model=model)
+
     async def title(self, user_text: str, answer: str, model: str | None = None, **options: Any) -> str | None:
         backend = self._pick(model)
         if backend is self.openai:

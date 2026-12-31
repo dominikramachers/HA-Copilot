@@ -131,10 +131,12 @@ Mehr: [Zugriff auf Home Assistant](../copilot/DOCS.md#zugriff-auf-home-assistant
 
 ## Haus: was gerade hakt
 
-- **Haus-Check** ohne KI und nur lesend: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, Reparaturen und offene Updates
+- **Haus-Check** ohne KI und nur lesend: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, Reparaturen, offene Updates und Verweise auf Entitäten, die es nicht (mehr) gibt
 - Läuft automatisch (Standard alle 6 Stunden) und auf Knopfdruck
 - Je Befund **Erklären**, **Beheben** (im Chat, mit Freigabe) oder **Ignorieren**
 - **Änderungen:** was die KI an Automationen, Skripten, Szenen, Dashboards, Ressourcen und Dateien geändert hat, mit Vorher/Nachher-Vergleich und **Zurücknehmen**
+- **Meldung aufs Handy** bei neuen Befunden, nur an Personen, die die Seite verwalten dürfen
+- **Updates:** vor dem Aktualisieren prüfen lassen, ob die Versionshinweise etwas nennen, das du benutzt
 - Zugriff je Person: keiner, ansehen oder verwalten; ohne Einstellung nur Administratoren
 
 ## Gedächtnis

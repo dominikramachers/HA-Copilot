@@ -1110,7 +1110,14 @@ async function openFromNotification() {
     const rest = params.toString();
     history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
   }
+  const view = params.get("view") || "";
+  if (view) {
+    params.delete("view");
+    const rest = params.toString();
+    history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
+  }
   await loadRunning();
+  if (view === "house" && state.me.house) { await openHouse(); return; } // Meldung zum Haus-Check
   await openWaiting(wanted);
 }
 
