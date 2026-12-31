@@ -71,7 +71,7 @@ def test_github_server_and_image_tools_are_marked():
     from app.server_tools import ServerToolbox
 
     nothing = MagicMock()
-    github = GithubToolbox(nothing, "write", policy=nothing, confirm_writes=True, force_confirm=lambda: False, ask=nothing, record=nothing,
+    github = GithubToolbox(nothing, "write", policy=nothing, force_confirm=lambda: False, ask=nothing, record=nothing,
                            chat_allowed=lambda repo="": False, allow_chat=lambda repo="": None, next_id=lambda: 1)
     server = ServerToolbox(nothing, nothing, record=nothing, next_id=lambda: 1, ask=nothing)
     reading_only = ServerToolbox(nothing, nothing, record=nothing, next_id=lambda: 1, ask=None)

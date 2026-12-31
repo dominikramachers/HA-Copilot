@@ -147,7 +147,6 @@ class Settings:
     memory_household_writers: str = "all"  # fest: jeder darf das Haushaltsgedächtnis ändern (ha_write = nur Stufe write, nur noch in Tests)
     ha_scan_days: int = 7  # fest: Überblick über Home Assistant beim ersten Start und dann alle 7 Tage einlesen (Knopf im Gedächtnis-Dialog)
     # GitHub: keine Einstellung nötig; jede Person verbindet ihr eigenes Konto (alte Optionen github_access* werden ignoriert)
-    github_write_confirm: str = "ask"  # fest: jede Änderung wird im Chat bestätigt
     # Konnektoren (MCP-Server): wer sie nutzen, selbst anlegen oder für alle verwalten darf, steht je Profil bzw. hier
     connector_access_default: str = "use"
     research_enabled: bool = False  # Deep Research (mehrstufige Recherche mit Quellenbericht); aus, weil sie viel Kontingent braucht

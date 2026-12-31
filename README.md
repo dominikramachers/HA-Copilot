@@ -35,7 +35,7 @@
 
 ## 🎯 Wozu
 
-Die KI soll dort arbeiten, wo das Zuhause ist: mit den Geräten und Dashboards aus Home Assistant, mit deinen Dateien und Projekten, getrennt je Benutzer und auf deinem eigenen System. Jede Änderung, die etwas bewirkt, siehst du vorher und bestätigst sie.
+Die KI soll dort arbeiten, wo das Zuhause ist: mit den Geräten und Dashboards aus Home Assistant, mit deinen Dateien und Projekten, getrennt je Benutzer und auf deinem eigenen System. Was sich auswirkt, etwa im Smarthome oder beim Mergen eines Pull Requests, bestätigst du vorher.
 
 ## 📸 Einblicke
 

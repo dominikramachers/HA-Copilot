@@ -3703,7 +3703,7 @@ def register_chat_routes(
                 limit_to_exposed=settings.ha_limit_to_exposed,
                 confirm_writes=settings.ha_write_confirm == "ask",
                 # Dateien können eingeschleuste Anweisungen enthalten: dann nichts ohne ausdrückliches Zulassen
-                force_confirm=lambda: imported or any(a["kind"] in EXTERNAL_KINDS for a in run.actions.values()),
+                force_confirm=lambda: imported or any(a["kind"] in EXTERNAL_KINDS and not a.get("own") for a in run.actions.values()),
                 attached=bool(files),  # Dateianhang: fragt nach; „In diesem Chat immer zulassen“ gilt auch dafür (ab 0.69.4)
                 ask=ask,
                 record=run.push,
@@ -3775,9 +3775,8 @@ def register_chat_routes(
             specs += GithubToolbox(
                 gh_api, gh_level,
                 policy=gh_policy,
-                confirm_writes=settings.github_write_confirm == "ask",
-                # Zusätzlich gefragt wird nur nach Inhalten von Fremden (Web, Dateien, Konnektoren, Server, fremde Issues und Commits),
-                # nicht schon, weil die KI in Home Assistant oder in den eigenen Repositories gelesen hat
+                # Nach Inhalten von Fremden (Web, Dateien, Konnektoren, Server, fremde Issues und Commits) gilt „in diesem Chat immer zulassen“
+                # für Commits auf den Hauptzweig nicht; Commits auf Zweigen, Pull Requests und Kommentare fragen ohnehin nie
                 force_confirm=lambda: bool(foreign_files) or imported or any(a["kind"] in EXTERNAL_KINDS and not a.get("own") for a in run.actions.values()),
                 ask=ask_github, record=run.push, chat_allowed=lambda repo: (*key, repo) in github_allow, allow_chat=lambda repo: github_allow.add((*key, repo)),
                 next_id=run.next_tool_id, file_bytes=attachment_bytes,

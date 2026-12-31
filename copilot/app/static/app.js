@@ -7858,7 +7858,7 @@ function approvalCard(chatId, ev) {
     const label = ev.topic === "server" && ev.server ? tr("Für {0} im Chat immer", ev.server.length > 24 ? `${ev.server.slice(0, 23)}…` : ev.server)
       : ev.topic === "github" ? tr("Für dieses Repo im Chat immer") : tr("In diesem Chat immer zulassen");
     const b = mk(label, "ghost", "allow_chat");
-    if (ev.topic === "github") b.title = tr("Weitere Commits auf Nebenzweigen, Pull Requests und Kommentare in diesem Repository in diesem Chat ohne Rückfrage zulassen. Mergen, Hauptzweig, Workflows und Löschen fragen immer.");
+    if (ev.topic === "github") b.title = tr("Weitere Änderungen dieser Art in diesem Repository (Commits auf den Hauptzweig, Beiträge in fremden Repositories) in diesem Chat ohne Rückfrage zulassen. Mergen, Workflows und Löschen fragen immer.");
     if (ev.topic === "server" && ev.server) b.title = tr("Alle weiteren Änderungen auf {0} in diesem Chat ohne Rückfrage zulassen. Andere Server fragen weiter nach.", ev.server);
     row.append(b);
   }
@@ -10165,7 +10165,7 @@ function githubPanel(body, alive) {
 
   const renderStart = (info) => {
     const parts = [];
-    parts.push(hint(tr("Verbinde dein GitHub-Konto, dann kann die KI deine Repositories lesen und, wenn du es erlaubst, Änderungen vorschlagen. Jede Änderung bestätigst du im Chat.")));
+    parts.push(hint(tr("Verbinde dein GitHub-Konto, dann kann die KI deine Repositories lesen, Änderungen committen und Pull Requests anlegen. Vor dem Mergen fragt sie dich im Chat.")));
     parts.push(hint(githubLevelText(info.level)));
     parts.push(actions(
       button(tr("Mit GitHub verbinden"), "primary", (b) => startDevice(b), true),

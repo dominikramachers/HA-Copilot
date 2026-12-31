@@ -1,9 +1,10 @@
 """Werkzeuge der KI für GitHub: Repositories lesen, Dateien einchecken, Pull Requests, Issues, Repos verwalten.
 
-Stufen je Person: ``none`` (nichts), ``read`` (lesen), ``write`` (lesen und ändern). Das Token gehört der Person (verbundenes Konto, siehe github_accounts); ein gemeinsames Token des Add-ons gibt es nicht mehr. Jede Änderung wird im Chat bestätigt (einmal, oder „in diesem Chat immer zulassen“);
-bei besonders folgenreichen Aktionen (Repository anlegen, Merge, Löschen, Einchecken auf den Hauptzweig, Workflow-Dateien)
-und nach dem Lesen fremder Inhalte oder mit Dateianhang immer. Einige Aktionen führt die KI bewusst nie aus (Repository
-löschen, Sichtbarkeit ändern, Zugriffsrechte, Schlüssel, Geheimnisse, Webhooks, Schutzregeln).
+Stufen je Person: ``none`` (nichts), ``read`` (lesen), ``write`` (lesen und ändern). Das Token gehört der Person (verbundenes Konto, siehe github_accounts); ein gemeinsames Token des Add-ons gibt es nicht mehr.
+Die tägliche Arbeit (Commits auf Zweigen, Pull Requests, Issues, Kommentare) läuft ohne Rückfrage. Gefragt wird beim Mergen und bei allem, was einem Merge
+gleichkommt oder sich nicht zurücknehmen lässt: Commit auf den Hauptzweig, Workflow-Dateien, Löschen, öffentliches Repository anlegen, Releases,
+Workflows starten und Einstellungen. Gefragt wird auch bei Beiträgen in Repositories, in denen die Person selbst nicht schreiben darf.
+Einige Aktionen führt die KI bewusst nie aus (Repository löschen, Sichtbarkeit ändern, Zugriffsrechte, Schlüssel, Geheimnisse, Webhooks, Schutzregeln).
 """
 from __future__ import annotations
 
@@ -35,7 +36,8 @@ _SHA = re.compile(r"^[0-9a-f]{7,40}$")
 _WORKFLOWS = re.compile(r"^\.github/workflows/", re.I)
 
 # Anfragen, die die KI auch über github_api nie stellt (Rechte, Schlüssel, Geheimnisse, Löschen von Repositories …)
-_ROUTINE_WRITE = re.compile(r"^/repos/[^/]+/[^/]+/(issues(/\d+)?(/comments|/labels)?|issues/comments/\d+|pulls(/\d+)?(/comments|/requested_reviewers)?|pulls/comments/\d+)$")
+_ROUTINE_WRITE = re.compile(r"^/repos/[^/]+/[^/]+/(issues(/\d+)?(/comments|/labels)?|issues/comments/\d+|pulls(/\d+)?(/comments|/requested_reviewers)?|pulls/comments/\d+"
+                           r"|labels(/[^/]+)?|milestones(/\d+)?|(issues|issues/comments|pulls/comments)/\d+/reactions|actions/runs/\d+/(rerun|rerun-failed-jobs|cancel))$")
 _BLOCKED_WRITE = (
     re.compile(r"^/repos/[^/]+/[^/]+$"),  # nur DELETE/PUT/POST; PATCH wird unten gesondert geprüft
     re.compile(r"/transfer$"),
@@ -88,7 +90,6 @@ class GithubToolbox:
         level: str,
         *,
         policy: RepoPolicy,
-        confirm_writes: bool,
         force_confirm: Callable[[], bool],
         ask: Ask,
         record: Record,
@@ -100,8 +101,7 @@ class GithubToolbox:
         self.api = api
         self.level = level if level in RANK else "none"
         self.policy = policy
-        self.confirm_writes = confirm_writes
-        self._force = force_confirm  # Dateianhang oder bereits gelesene Fremdinhalte: nichts ohne Rückfrage
+        self._force = force_confirm  # Dateianhang oder bereits gelesene Fremdinhalte: „in diesem Chat immer zulassen“ gilt dann nicht
         self._ask = ask
         self._record = record
         self._chat_allowed = chat_allowed
@@ -136,17 +136,20 @@ class GithubToolbox:
         *,
         details: str = "",
         sensitive: bool = False,
+        gate: bool = False,
         repo: str = "",
     ) -> str:
         """Aktion ausführen (``action`` liefert Text und Link): anzeigen, bei Bedarf bestätigen lassen, Fehler übersetzen.
 
-        Ein drittes Ergebnis ``True`` heißt: Das Gelesene stammt aus den eigenen Repositories der Person und zählt nicht als
-        Fremdinhalt. ``repo`` begrenzt „in diesem Chat immer zulassen“ auf genau dieses Repository."""
+        ``sensitive``: fragt immer. ``gate``: fragt, bis die Person „in diesem Chat immer zulassen“ gewählt hat (``repo`` begrenzt das auf genau
+        dieses Repository; nach fremden Inhalten gilt die Zulassung nicht). Alles andere läuft ohne Rückfrage.
+        Ein drittes Ergebnis ``True`` oder ``False`` sagt, ob der Text nur Eigenes enthält und damit nicht als Fremdinhalt zählt
+        (ohne Angabe: Ergebnisse eigener Änderungen ja, Gelesenes nein)."""
         tid = self._next_id()
         write = kind == "gh-write"
-        forced = write and self._force()
-        offer_chat = write and bool(repo) and not sensitive and not forced
-        need = write and (sensitive or forced or (self.confirm_writes and not (repo and self._chat_allowed(repo.lower()))))
+        forced = write and gate and self._force()
+        offer_chat = write and gate and bool(repo) and not sensitive and not forced
+        need = write and (sensitive or (gate and (forced or not (repo and self._chat_allowed(repo.lower())))))
         self._event(tid, label, "waiting" if need else "running", kind)
         try:
             if need:
@@ -164,7 +167,7 @@ class GithubToolbox:
         except GithubError as exc:
             self._event(tid, label, "error", kind, str(exc), own=not write)
             raise ToolError(f"GitHub: {exc}") from None
-        self._event(tid, label, "ok", kind, link=link, own=bool(own and own[0]))
+        self._event(tid, label, "ok", kind, link=link, own=bool(own[0]) if own else write)
         return text
 
     def _repo(self, args: dict) -> str:
@@ -217,6 +220,16 @@ class GithubToolbox:
         except GithubError:
             return False
 
+    async def _foreign(self, repo: str) -> bool:
+        """Darf die Person in diesem Repository nicht selbst schreiben? Ein Beitrag dort erscheint in ihrem Namen bei Fremden."""
+        if await self._mine(repo.split("/")[0]):
+            return False
+        try:
+            info = await self.api.request("GET", f"/repos/{repo}")
+        except GithubError:
+            return True
+        return not (info.get("permissions") or {}).get("push")
+
     @staticmethod
     def _same_repo(head: Any, repo: str) -> bool:
         return str((head or {}).get("full_name") or "").lower() == repo.lower()
@@ -224,7 +237,8 @@ class GithubToolbox:
     @staticmethod
     def _ref(value: Any, what: str = "Branch") -> str:
         text = str(value or "").strip().removeprefix("refs/heads/")
-        if not _REF_OK.match(text):
+        # Ein Teil, der mit „.“ beginnt, ist bei Git ungültig; „./main“ würde in der Adresse sonst unbemerkt zu „main“
+        if not _REF_OK.match(text) or any(part.startswith(".") for part in text.split("/")):
             raise ToolError(f"{what}-Name ungültig: {text[:60]!r}")
         return text
 
@@ -568,7 +582,7 @@ class GithubToolbox:
             return (f"Commit {commit['sha'][:7]} auf {repo}@{target} erstellt ({len(files)} Datei(en)" + (", Zweig neu angelegt" if created else "") + f"). Adresse: {url}", url)
 
         return await self._run(
-            tr("Commit auf {repo}@{target}: {value}", repo=repo, target=target, value=message.splitlines()[0][:60]), "gh-write", action, details=details, sensitive=on_default or bool(workflows), repo=repo,
+            tr("Commit auf {repo}@{target}: {value}", repo=repo, target=target, value=message.splitlines()[0][:60]), "gh-write", action, details=details, sensitive=bool(workflows), gate=on_default, repo=repo,
         )
 
     async def _ensure_default(self, repo: str) -> str:
@@ -593,7 +607,7 @@ class GithubToolbox:
             pr = await self.api.request("POST", f"/repos/{repo}/pulls", json={"title": title, "head": head, "base": base, "body": body, "draft": draft})
             return f"Pull Request #{pr['number']} erstellt: {pr['html_url']}", str(pr["html_url"])
 
-        return await self._run(tr("Pull Request erstellen: {value}", value=title[:60]), "gh-write", action, details=details, repo=repo)
+        return await self._run(tr("Pull Request erstellen: {value}", value=title[:60]), "gh-write", action, details=details, gate=await self._foreign(repo), repo=repo)
 
     async def comment(self, args: dict) -> str:
         self._need("write")
@@ -607,7 +621,7 @@ class GithubToolbox:
             c = await self.api.request("POST", f"/repos/{repo}/issues/{number}/comments", json={"body": body})
             return f"Kommentar bei #{number} geschrieben: {c['html_url']}", str(c["html_url"])
 
-        return await self._run(tr("Kommentar bei {repo}#{number}", repo=repo, number=number), "gh-write", action, details=tr("Repository: {repo}, #{number}\n\n{value}", repo=repo, number=number, value=_clip(body, 1500)), repo=repo)
+        return await self._run(tr("Kommentar bei {repo}#{number}", repo=repo, number=number), "gh-write", action, details=tr("Repository: {repo}, #{number}\n\n{value}", repo=repo, number=number, value=_clip(body, 1500)), gate=await self._foreign(repo), repo=repo)
 
     async def create_issue(self, args: dict) -> str:
         self._need("write")
@@ -624,7 +638,7 @@ class GithubToolbox:
             issue = await self.api.request("POST", f"/repos/{repo}/issues", json=payload)
             return f"Issue #{issue['number']} erstellt: {issue['html_url']}", str(issue["html_url"])
 
-        return await self._run(tr("Issue erstellen: {value}", value=title[:60]), "gh-write", action, details=tr("Repository: {repo}\nTitel: {title}\n\n{value}", repo=repo, title=title, value=_clip(payload['body'], 1500)), repo=repo)
+        return await self._run(tr("Issue erstellen: {value}", value=title[:60]), "gh-write", action, details=tr("Repository: {repo}\nTitel: {title}\n\n{value}", repo=repo, title=title, value=_clip(payload['body'], 1500)), gate=await self._foreign(repo), repo=repo)
 
     async def update_issue(self, args: dict) -> str:
         self._need("write")
@@ -648,7 +662,7 @@ class GithubToolbox:
             issue = await self.api.request("PATCH", f"/repos/{repo}/issues/{number}", json=payload)
             return f"#{number} aktualisiert ({', '.join(payload)}): {issue['html_url']}", str(issue["html_url"])
 
-        return await self._run(tr("{repo}#{number} ändern", repo=repo, number=number), "gh-write", action, details=tr("Repository: {repo}, #{number}\n", repo=repo, number=number) + _clip(json.dumps(payload, ensure_ascii=False, indent=1), 1500), repo=repo)
+        return await self._run(tr("{repo}#{number} ändern", repo=repo, number=number), "gh-write", action, details=tr("Repository: {repo}, #{number}\n", repo=repo, number=number) + _clip(json.dumps(payload, ensure_ascii=False, indent=1), 1500), gate=await self._foreign(repo), repo=repo)
 
     async def merge_pr(self, args: dict) -> str:
         self._need("write")
@@ -689,7 +703,7 @@ class GithubToolbox:
             r = await self.api.request("POST", f"/orgs/{org}/repos" if org else "/user/repos", json=payload)
             return f"Repository {r['full_name']} angelegt ({'privat' if r.get('private') else 'öffentlich'}): {r['html_url']}", str(r["html_url"])
 
-        return await self._run(tr("Repository anlegen: {full}", full=full), "gh-write", action, details=details, sensitive=True)
+        return await self._run(tr("Repository anlegen: {full}", full=full), "gh-write", action, details=details, sensitive=not private)
 
     async def api_call(self, args: dict) -> str:
         method = str(args.get("method") or "GET").upper()
@@ -699,12 +713,12 @@ class GithubToolbox:
         if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
             raise ToolError("method muss GET, POST, PUT, PATCH oder DELETE sein.")
         self._need("read" if method == "GET" else "write")
-        if not re.match(r"^/[A-Za-z0-9_./\-]+$", path) or "//" in path or ".." in path.split("/"):
+        if not re.match(r"^/[A-Za-z0-9_./\-]+$", path) or "//" in path or {".", ".."} & set(path.split("/")):
             raise ToolError("path muss mit / beginnen und darf keine Anfrage-Parameter enthalten (dafür query).")
         parts = path.strip("/").split("/")
         write = method != "GET"
-        # Ohne Einzelfreigabe geht nur, was nichts an Zweigen ändert (Issues, Kommentare, Pull Requests anlegen oder bearbeiten).
-        # Alles andere (mergen, Refs, Inhalte, Releases, Workflows starten …) fragt immer, auch nach „in diesem Chat zulassen“.
+        # Ohne Rückfrage geht nur, was nichts an Zweigen und Einstellungen ändert (Issues, Kommentare, Labels, Pull Requests, Läufe wiederholen).
+        # Alles andere (mergen, Zweige aktualisieren, Refs, Inhalte, Releases, Workflows starten …) fragt immer.
         sensitive = write and not (method in ("POST", "PATCH") and _ROUTINE_WRITE.match(path))
         if parts[0] == "repos":
             if len(parts) < 3:
@@ -734,11 +748,12 @@ class GithubToolbox:
         async def action() -> tuple[str, str]:
             data = await self.api.request(method, path, params=params, json=body if write else None)
             text = _json(data) if not isinstance(data, str) else _clip(data)
-            return (self._wrap(text) if method == "GET" else (text or "Erledigt.")), ""
+            return (self._wrap(text) if method == "GET" else (text or "Erledigt.")), "", False  # Antwort kann fremde Texte enthalten
 
         details = f"{method} {path}" + (f"\nParameter: {json.dumps(params, ensure_ascii=False)}" if params else "") + (f"\n\n{_clip(json.dumps(body, ensure_ascii=False, indent=1), 1800)}" if body else "")
-        return await self._run(f"GitHub {method} {path}"[:110], "gh-write" if write else "gh-read", action, details=details, sensitive=sensitive,
-                               repo=f"{parts[1]}/{parts[2]}" if parts[0] == "repos" else "")
+        target = f"{parts[1]}/{parts[2]}" if parts[0] == "repos" else ""
+        gate = write and not sensitive and await self._foreign(target)
+        return await self._run(f"GitHub {method} {path}"[:110], "gh-write" if write else "gh-read", action, details=details, sensitive=sensitive, gate=gate, repo=target)
 
     # ---------------------------------------------------------------- Beschreibung
 
@@ -768,7 +783,8 @@ class GithubToolbox:
             out += [
                 ToolSpec("github_commit_files",
                          "Dateien in einem einzigen Commit in ein Repository schreiben, ändern oder löschen. files: Liste von {path, content (Text) | from_file (Name einer in diesem Chat erzeugten oder angehängten Datei) | delete:true, executable?}. "
-                         "branch leer = Hauptzweig (immer mit Rückfrage); für Änderungen besser einen neuen Zweig mit create_branch_from anlegen und danach einen Pull Request erstellen. Vorher die Datei lesen, wenn nur ein Teil geändert wird: content ersetzt die ganze Datei.",
+                         "Für Änderungen einen Zweig nehmen (neu mit create_branch_from) und danach einen Pull Request erstellen: beides läuft ohne Rückfrage. "
+                         "branch leer = Hauptzweig: nur, wenn die Person das ausdrücklich will (dann mit Rückfrage, wie bei Workflow-Dateien). Vorher die Datei lesen, wenn nur ein Teil geändert wird: content ersetzt die ganze Datei.",
                          obj({"repo": repo, "message": {"type": "string"}, "branch": {"type": "string"}, "create_branch_from": {"type": "string"},
                               "files": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}, "from_file": {"type": "string"}, "delete": {"type": "boolean"}, "executable": {"type": "boolean"}}, "required": ["path"]}}},
                              ["repo", "message", "files"]), self.commit_files, "write"),
@@ -779,13 +795,13 @@ class GithubToolbox:
                 ToolSpec("github_update_issue", "Ein Issue oder einen Pull Request ändern: Titel, Text, state (open/closed = schließen/öffnen), Labels, Zuständige.",
                          obj({"repo": repo, "number": {"type": "integer"}, "title": {"type": "string"}, "body": {"type": "string"}, "state": {"type": "string", "enum": ["open", "closed"]}, "labels": {"type": "array", "items": {"type": "string"}}, "assignees": {"type": "array", "items": {"type": "string"}}}, ["repo", "number"]), self.update_issue, "write"),
                 ToolSpec("github_merge_pr", "Einen Pull Request mergen (method: merge, squash oder rebase). Fragt immer nach.", obj({"repo": repo, "number": {"type": "integer"}, "method": {"type": "string", "enum": ["merge", "squash", "rebase"]}}, ["repo", "number"]), self.merge_pr, "write"),
-                ToolSpec("github_create_repo", "Ein neues Repository anlegen (Standard: privat, mit README). org leer = beim eigenen Konto. Fragt immer nach.",
+                ToolSpec("github_create_repo", "Ein neues Repository anlegen (Standard: privat, mit README). org leer = beim eigenen Konto. Ein öffentliches fragt nach.",
                          obj({"name": {"type": "string"}, "org": {"type": "string"}, "description": {"type": "string"}, "private": {"type": "boolean"}, "auto_init": {"type": "boolean"}, "gitignore_template": {"type": "string"}, "license_template": {"type": "string"}}, ["name"]), self.create_repo, "write"),
             ]
         out.append(ToolSpec(
             "github_api",
             "Allgemeiner Zugang zur GitHub-REST-API für alles, was die Werkzeuge oben nicht abdecken (z. B. Labels, Releases, Workflow-Läufe starten, Projekte). "
-            "path wie /repos/besitzer/name/labels, Parameter in query, JSON in body. GET liest; POST/PUT/PATCH/DELETE ändern (nur mit Schreibrecht, mit Rückfrage; DELETE immer). "
+            "path wie /repos/besitzer/name/labels, Parameter in query, JSON in body. GET liest; POST/PUT/PATCH/DELETE ändern (nur mit Schreibrecht; Issues, Kommentare, Labels und Läufe ohne Rückfrage, alles andere wie Mergen, Releases oder DELETE fragt). "
             "Nie möglich: Repository löschen oder umbenennen, Sichtbarkeit, Zugriffsrechte, Schlüssel, Geheimnisse, Webhooks, Schutzregeln.",
             obj({"method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]}, "path": {"type": "string"}, "query": {"type": "object"}, "body": {"type": "object"}}, ["method", "path"]),
             self.api_call, "write" if self._can("write") else "read",
