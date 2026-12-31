@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.71.3
 
 - **Neue Seite „Haus“ mit Haus-Check.** Sie zeigt, wo es in Home Assistant gerade hakt: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, gemeldete Reparaturen und offene Updates. Geprüft wird ohne KI und nur lesend, automatisch alle 6 Stunden (`house.check_hours`) und per Knopf. „Erklären“ und „Beheben“ legen die Frage in einen neuen Chat, den du selbst abschickst; Änderungen laufen dort über die gewohnte Freigabe. Zugriff in drei Stufen (kein, ansehen, verwalten) je Person über `house_access`, für alle übrigen `house.access_default`; Administratoren der App und von Home Assistant dürfen ohne Eintrag verwalten. `house.enabled: false` schaltet die Seite ab.
 - **Änderungen der KI nachvollziehen und zurücknehmen.** Der neue Reiter „Änderungen“ auf der Seite „Haus“ listet, was die KI von jetzt an in Home Assistant ändert: Automationen, Skripte, Szenen, Dashboards, Dashboard-Ressourcen und Dateien unter `www/`, jeweils mit Zeit und Person, filterbar nach Art und Person, mit Zeilenvergleich (vorher/nachher). „Zurücknehmen“ stellt nach Rückfrage die frühere Fassung wieder her (Neu-Angelegtes wird dabei gelöscht); der heutige Stand bleibt als eigener Eintrag erhalten, und wurde seither noch etwas geändert, warnt die Seite vor dem Überschreiben. Andere Befehle (Umbenennungen, Bereiche, Helfer) stehen nur im Protokoll, Schalten von Geräten gar nicht. Vergleichen braucht `ha_access: write`, Zurücknehmen zusätzlich `manage`. Behalten werden die letzten 200 Einträge.
