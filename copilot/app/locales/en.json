@@ -945,5 +945,8 @@
   "ja": "yes",
   "nein": "no",
  "Die Seite „Haus“ ist für dich nicht freigeschaltet.": "You don't have access to the “House” page.",
- "Home Assistant ist gerade nicht erreichbar.": "Home Assistant is not reachable right now."
+ "Home Assistant ist gerade nicht erreichbar.": "Home Assistant is not reachable right now.",
+ "Dafür brauchst du Schreibrechte in Home Assistant.": "You need write access to Home Assistant for this.",
+ "Diese Änderung lässt sich nicht zurücknehmen.": "This change can't be undone.",
+ "Home Assistant hat das Zurücknehmen nicht angenommen. Es wurde nichts geändert.": "Home Assistant did not accept the undo. Nothing was changed."
 }

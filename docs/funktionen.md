@@ -123,7 +123,7 @@ Die KI kann Home Assistant benutzen: Zustände ansehen, Verlauf und Logbuch lese
 
 Was erlaubt ist, hängt von der **Stufe je Benutzer** ab (`none`, `read`, `execute`, `write`, siehe [Benutzer und Rechte](benutzer.md#rechte-der-ki)). Änderungen fragen im Chat nach, Schlösser, Alarmanlagen und Garagentore **immer**. Neustart, Updates, Sicherungen und Benutzerverwaltung sind **nie** möglich. Unter jeder Antwort steht einklappbar, was die KI in Home Assistant getan hat. Vor jeder Änderung an Automationen, Skripten, Szenen und Dashboards sichert das Add-on die alte Fassung (die letzten 60).
 
-Mit der Stufe `write` liest und ändert die KI auch **eigene Karten, die als Datei unter `/local/` liegen** (Ordner `www`), zum Beispiel „Mach die Überschrift meiner Kalenderkarte größer“. Jede Dateiänderung fragt nach und zeigt vollständig, was sich ändert; die alte Fassung wird gesichert, gelöscht wird nichts.
+Mit der Stufe `write` liest und ändert die KI auch **eigene Karten, die als Datei unter `/local/` liegen** (Ordner `www`), zum Beispiel „Mach die Überschrift meiner Kalenderkarte größer“. Jede Dateiänderung fragt nach und zeigt vollständig, was sich ändert; die alte Fassung wird gesichert, gelöscht wird nichts (außer du nimmst auf der Seite „Haus“ eine neu angelegte Datei zurück).
 
 Standardmäßig sieht und bedient die KI nur Entitäten, die du in Home Assistant für Assist freigegeben hast (`chat.ha_limit_to_exposed`).
 
@@ -134,6 +134,7 @@ Mehr: [Zugriff auf Home Assistant](../copilot/DOCS.md#zugriff-auf-home-assistant
 - **Haus-Check** ohne KI und nur lesend: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, Reparaturen und offene Updates
 - Läuft automatisch (Standard alle 6 Stunden) und auf Knopfdruck
 - Je Befund **Erklären**, **Beheben** (im Chat, mit Freigabe) oder **Ignorieren**
+- **Änderungen:** was die KI an Automationen, Skripten, Szenen, Dashboards, Ressourcen und Dateien geändert hat, mit Vorher/Nachher-Vergleich und **Zurücknehmen**
 - Zugriff je Person: keiner, ansehen oder verwalten; ohne Einstellung nur Administratoren
 
 ## Gedächtnis

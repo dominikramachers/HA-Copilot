@@ -2,7 +2,8 @@
 
 Der Konfigurationsordner enthält auch ``secrets.yaml`` und Anmeldedaten. Deshalb gilt hier ausnahmslos: Jeder Zugriff
 beginnt beim ``www``-Ordner und öffnet Ebene für Ebene, ohne Verknüpfungen zu folgen. Versteckte Namen, ``..`` und Dateien
-mit mehreren harten Verknüpfungen sind gesperrt. Gelöscht wird nichts.
+mit mehreren harten Verknüpfungen sind gesperrt. Die KI löscht nichts; gelöscht wird nur, wenn eine Person auf der Seite
+„Haus“ das Anlegen einer Datei zurücknimmt.
 """
 from __future__ import annotations
 
@@ -204,6 +205,14 @@ class WwwFolder:
             if hits:
                 found.append({"pfad": f"/local/{rel}", "treffer": low.count(needle_low), "stellen": hits})
         return found, cut
+
+    def delete(self, rel: str, expected: bytes) -> None:
+        """Eine Datei entfernen, aber nur, wenn sie noch genau ``expected`` enthält."""
+        *folders, name = rel.split("/")
+        with self._dir(folders) as fd:
+            if self._read_at(fd, name) != expected:
+                raise WwwError("Die Datei hat sich inzwischen geändert; es wurde nichts gelöscht.")
+            os.unlink(name, dir_fd=fd)
 
     def write(self, rel: str, data: bytes, expected: bytes | None) -> None:
         """Datei ersetzen (``expected`` = bisheriger Inhalt) oder neu anlegen (``None``), in einem Zug."""

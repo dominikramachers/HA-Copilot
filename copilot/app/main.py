@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import functools
 import hashlib
 import html
 import ipaddress
@@ -107,6 +108,7 @@ from .server_routes import register_server_routes
 from .server_tools import ServerToolbox
 from .github_tools import GITHUB_NOTE, GITHUB_OFF_NO_TOKEN, GITHUB_OFF_NOTE, GithubToolbox, level_text as github_level_text
 from .ha_scan import OverviewScanner
+from .changes import Journal
 from .house import HouseCheck
 from .house_routes import register_house_routes
 from .db import DESCRIPTION_MAX, INSTRUCTIONS_MAX, Store
@@ -1061,6 +1063,8 @@ def register_chat_routes(
     if moved := store.replace_models(settings.model_replacements()):
         log.info("Gespeicherte Modellwahlen auf den Nachfolger umgestellt: %d", moved)
     server_hub = serverlib.hub_for(store, settings, SERVER_DIR, AGENT_BIN_DIR)
+    # Was die KI in Home Assistant ändert, für „Haus“ → „Änderungen“ (auch wenn die Seite aus ist)
+    journal = Journal(store, ha, HA_CONFIG_DIR / "www") if ha is not None and ha.enabled else None
 
     def voice_gender(profile_id: str) -> str:
         """Gewählte Stimme der Person beim Sprechen (Standard weiblich)."""
@@ -1562,7 +1566,7 @@ def register_chat_routes(
         }
 
     register_server_routes(app, settings, server_hub, server_profile, write_guard)
-    house_me = register_house_routes(app, settings, house, current_profile, write_guard, house_level, ha_level)
+    house_me = register_house_routes(app, settings, house, current_profile, write_guard, house_level, ha_level, journal)
 
     @app.get("/api/connectors")
     def connectors_list(profile: Profile = Depends(current_profile)) -> dict:
@@ -3673,6 +3677,8 @@ def register_chat_routes(
                 backup_dir=HA_BACKUP_DIR,
                 www_dir=HA_CONFIG_DIR / "www" if HA_CONFIG_DIR.is_dir() else None,
                 next_id=run.next_tool_id,
+                # Protokoll für „Haus“ → „Änderungen“; Inkognito-Chats werden ohne Verweis auf den Chat festgehalten
+                journal=functools.partial(journal.record, profile.id, profile.label, "" if incognito else chat_id) if journal else None,
             )
             specs += toolbox.specs()
         context = context_box = ContextToolbox(

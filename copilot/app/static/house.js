@@ -1,8 +1,25 @@
 "use strict";
-// Seite „Haus“: Befunde des Haus-Checks ansehen, erklären oder beheben lassen (im Chat) und ignorieren.
-// Die Befunde kommen als Fakten vom Server (house.py); die Sätze dazu entstehen hier.
+// Seite „Haus“: Befunde des Haus-Checks ansehen, erklären oder beheben lassen (im Chat) und ignorieren; dazu der Reiter
+// „Änderungen“ mit dem Protokoll dessen, was die KI an Home Assistant geändert hat (vergleichen und zurücknehmen).
+// Befunde und Einträge kommen als Fakten vom Server (house.py, changes.py); die Sätze dazu entstehen hier.
 
-const houseUi = { data: null, filter: "all", ignoring: "", open: new Set(), busy: false, error: "" };
+const houseUi = {
+  data: null, filter: "all", ignoring: "", open: new Set(), busy: false, error: "",
+  tab: "check", log: null, logError: "", kind: "all", actor: "", diffs: new Map(), undoing: 0,
+};
+
+const HOUSE_KINDS = {
+  automation: () => tr("Automation"), script: () => tr("Skript"), scene: () => tr("Szene"), dashboard: () => tr("Dashboard"),
+  resource: () => tr("Ressource"), file: () => tr("Datei"), other: () => tr("Befehl"),
+};
+const HOUSE_KIND_FILTERS = [
+  ["all", () => tr("Alle"), null],
+  ["automation", () => tr("Automationen"), ["automation"]],
+  ["script", () => tr("Skripte & Szenen"), ["script", "scene"]],
+  ["dashboard", () => tr("Dashboards"), ["dashboard"]],
+  ["file", () => tr("Dateien"), ["file", "resource"]],
+  ["other", () => tr("Sonstiges"), ["other"]],
+];
 
 const HOUSE_SEVERITY = {
   urgent: () => tr("Dringend"),
@@ -152,13 +169,196 @@ function houseFine(data) {
   return section;
 }
 
+function houseTabs() {
+  const bar = node("div", "skills-bar");
+  const tabs = node("div", "skills-tabs");
+  tabs.setAttribute("role", "tablist");
+  for (const [id, label] of [["check", tr("Haus-Check")], ["changes", tr("Änderungen")]]) {
+    const tab = houseButton(label, "skills-tab", () => { showHouseTab(id).catch(() => {}); });
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(houseUi.tab === id));
+    tabs.append(tab);
+  }
+  bar.append(tabs);
+  return bar;
+}
+
+async function showHouseTab(tab) {
+  houseUi.tab = tab;
+  rememberDetail(tab);
+  renderHouse();
+  if (tab === "changes") await loadHouseLog();
+}
+
+async function loadHouseLog() {
+  try {
+    houseUi.log = await api("api/house/changes");
+    houseUi.logError = "";
+  } catch (err) {
+    houseUi.logError = errorText(err, tr("Die Änderungen sind gerade nicht abrufbar."));
+  }
+  houseUi.diffs.clear();
+  if (state.view === "house") renderHouse();
+}
+
+function houseChangeTitle(c) {
+  const kind = (HOUSE_KINDS[c.kind] || HOUSE_KINDS.other)();
+  const name = c.name || tr("Standard");
+  if (c.action === "created") return tr("{0} „{1}“ neu angelegt", kind, name);
+  if (c.action === "deleted") return tr("{0} „{1}“ gelöscht", kind, name);
+  if (c.action === "undo") return tr("{0} „{1}“ zurückgesetzt", kind, name);
+  if (c.action === "other") return tr("Befehl ausgeführt: {0}", name);
+  return tr("{0} „{1}“ geändert", kind, name);
+}
+
+async function houseCompare(c) {
+  if (houseUi.diffs.has(c.id)) {
+    houseUi.diffs.delete(c.id);
+    renderHouse();
+    return;
+  }
+  houseUi.diffs.set(c.id, null);
+  renderHouse();
+  try {
+    const diff = await api(`api/house/changes/${c.id}`);
+    if (houseUi.diffs.has(c.id)) houseUi.diffs.set(c.id, diff);
+  } catch (err) {
+    houseUi.diffs.delete(c.id);
+    toast(errorText(err, tr("Der Vergleich hat nicht geklappt.")));
+  }
+  renderHouse();
+}
+
+async function houseUndo(c) {
+  const name = c.name || tr("Standard");
+  const sub = c.action === "created"
+    ? tr("„{0}“ wird gelöscht. Der heutige Stand bleibt im Protokoll, du kannst ihn von dort zurückholen.", name)
+    : tr("„{0}“ bekommt wieder den Stand von vor dieser Änderung. Der heutige Stand bleibt im Protokoll.", name);
+  if (!(await openSheet({ title: tr("Änderung zurücknehmen?"), sub, ok: tr("Zurücknehmen"), danger: c.action === "created" }))) return;
+  houseUi.undoing = c.id;
+  renderHouse();
+  const send = (force) => api(`api/house/changes/${c.id}/undo`, { method: "POST", body: JSON.stringify({ force }) });
+  try {
+    let result = await send(false);
+    if (result.changed_since) {
+      const sure = await openSheet({
+        title: tr("Seither geändert"), ok: tr("Überschreiben"), danger: true,
+        sub: tr("An „{0}“ wurde seither noch etwas geändert. Beim Zurücknehmen geht diese spätere Änderung verloren; sie bleibt im Protokoll.", name),
+      });
+      result = sure ? await send(true) : null;
+    }
+    if (result) {
+      houseUi.log = result;
+      houseUi.diffs.clear();
+      toast(tr("Zurückgenommen."));
+    }
+  } catch (err) {
+    toast(errorText(err, tr("Das hat nicht geklappt.")));
+  }
+  houseUi.undoing = 0;
+  renderHouse();
+}
+
+function houseDiff(c, diff) {
+  const box = node("div", "house-diff");
+  if (!diff) {
+    box.append(node("p", "house-text", tr("Lade …")));
+    return box;
+  }
+  if (diff.already) box.append(node("p", "house-text", tr("Der Stand ist schon wieder wie vor dieser Änderung.")));
+  else if (diff.changed_since) box.append(node("p", "house-warn", tr("Seither wurde daran noch etwas geändert.")));
+  if (!diff.lines.length) {
+    box.append(node("p", "house-text", tr("Kein Unterschied im Inhalt.")));
+    return box;
+  }
+  const code = node("pre", "");
+  code.tabIndex = 0;
+  code.setAttribute("aria-label", tr("Vergleich: entfernte Zeilen beginnen mit −, neue mit +"));
+  for (const line of diff.lines) {
+    const type = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@") ? "gap" : "";
+    code.append(node("span", type, type === "gap" ? "···" : line));
+  }
+  box.append(code);
+  if (diff.cut) box.append(node("p", "house-text", tr("Gekürzt: Der Vergleich ist länger.")));
+  return box;
+}
+
+function houseChangeCard(c, log) {
+  const card = node("article", "house-card");
+  const body = node("div", "house-body");
+  const head = node("div", "house-head");
+  head.append(node("h3", "", houseChangeTitle(c)));
+  const meta = [houseTime(c.ts), c.actor];
+  if (c.undone_at) meta.push(tr("zurückgenommen von {0}", c.undone_by));
+  body.append(head, node("p", "house-text", meta.join(" · ")));
+  const actions = node("div", "house-actions");
+  if (log.can_compare) {
+    const [show, hide] = c.action === "other" ? [tr("Details"), tr("Details schließen")] : [tr("Vergleichen"), tr("Vergleich schließen")];
+    const compare = houseButton(houseUi.diffs.has(c.id) ? hide : show, "house-btn", () => { houseCompare(c).catch(() => {}); });
+    compare.setAttribute("aria-expanded", String(houseUi.diffs.has(c.id)));
+    actions.append(compare);
+  }
+  if (c.chat_id && state.chats.some((chat) => chat.id === c.chat_id)) actions.append(houseButton(tr("Chat öffnen"), "house-btn quiet", () => { selectChat(c.chat_id).catch(() => {}); }));
+  if (log.can_undo && c.undoable && !c.undone_at) {
+    const undo = houseButton(tr("Zurücknehmen"), "house-btn quiet", () => { houseUndo(c).catch(() => {}); });
+    undo.disabled = houseUi.undoing === c.id;
+    actions.append(undo);
+  }
+  card.append(body, actions);
+  if (houseUi.diffs.has(c.id)) card.append(houseDiff(c, houseUi.diffs.get(c.id)));
+  return card;
+}
+
+function houseChipBar(chips, active, pick) {
+  const bar = node("div", "skills-cats house-filters");
+  for (const [key, label] of chips) {
+    const chip = houseButton(label, "skills-cat", () => { pick(key); renderHouse(); });
+    chip.setAttribute("aria-pressed", String(active === key));
+    bar.append(chip);
+  }
+  return bar;
+}
+
+function renderHouseLog(wrap) {
+  const log = houseUi.log;
+  skillHead(wrap, tr("Haus"), tr("Was die KI in Home Assistant geändert hat, und wie du zurückkommst."));
+  wrap.append(houseTabs());
+  if (!log) {
+    wrap.append(node("p", "skills-status", houseUi.logError || tr("Lade …")));
+    return;
+  }
+  if (houseUi.logError) wrap.append(node("p", "house-warn", houseUi.logError));
+  if (!log.changes.length) {
+    wrap.append(node("p", "house-empty", tr("Noch keine Änderungen. Festgehalten wird, was die KI von jetzt an ändert.")));
+    return;
+  }
+  if (!log.can_compare) wrap.append(node("p", "skills-status", tr("Inhalte vergleichen kann nur, wer Home Assistant ändern darf.")));
+  const kinds = HOUSE_KIND_FILTERS.filter(([key, , members]) => !members || key === houseUi.kind || log.changes.some((c) => members.includes(c.kind)));
+  wrap.append(houseChipBar(kinds.map(([key, label]) => [key, label()]), houseUi.kind, (key) => { houseUi.kind = key; }));
+  const actors = [...new Set(log.changes.map((c) => c.actor))];
+  if (actors.length > 1) {
+    wrap.append(houseChipBar([["", tr("Alle Personen")], ...actors.map((a) => [a, a])], houseUi.actor, (key) => { houseUi.actor = key; }));
+  }
+  const members = HOUSE_KIND_FILTERS.find(([key]) => key === houseUi.kind)[2];
+  const shown = log.changes.filter((c) => (!members || members.includes(c.kind)) && (!houseUi.actor || c.actor === houseUi.actor));
+  const list = node("div", "house-list");
+  for (const c of shown) list.append(houseChangeCard(c, log));
+  if (!shown.length) list.append(node("p", "house-empty", tr("Hier gibt es gerade nichts.")));
+  wrap.append(list);
+}
+
 function renderHouse() {
   const wrap = $("house-wrap");
   const data = houseUi.data;
   wrap.replaceChildren();
+  if (houseUi.tab === "changes") {
+    renderHouseLog(wrap);
+    return;
+  }
   const check = houseButton(houseUi.busy ? tr("Prüfe …") : tr("Jetzt prüfen"), "pill ghost", () => { houseCheckNow(); });
   check.disabled = houseUi.busy || !data;
   skillHead(wrap, tr("Haus"), tr("Wo es in Home Assistant gerade hakt. Geprüft wird ohne KI und ohne etwas zu ändern."), check);
+  wrap.append(houseTabs());
   if (!data) {
     wrap.append(node("p", "skills-status", houseUi.error || tr("Lade …")));
     return;
@@ -195,7 +395,7 @@ function renderHouse() {
   if (fine) wrap.append(fine);
 }
 
-async function openHouse() {
+async function openHouse(tab = "check") {
   if (!state.me?.house) return;
   setView("house");
   detachRun();
@@ -208,6 +408,10 @@ async function openHouse() {
   closeMenu();
   setTitle(tr("Haus"));
   houseUi.filter = "all";
+  houseUi.kind = "all";
+  houseUi.actor = "";
+  houseUi.tab = tab === "changes" ? "changes" : "check";
+  rememberDetail(houseUi.tab);
   houseUi.ignoring = "";
   houseUi.error = "";
   renderHouse();
@@ -220,4 +424,5 @@ async function openHouse() {
   if (state.view !== "house") return;
   renderHouse();
   $("house").scrollTop = 0;
+  if (houseUi.tab === "changes") await loadHouseLog();
 }

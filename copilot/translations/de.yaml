@@ -211,7 +211,7 @@ configuration:
         description: Wie lange ein Gerät ohne Erneuerung angemeldet bleibt (1–180). Die App erneuert sich bei Nutzung selbst.
   house:
     name: Haus
-    description: 'Die Seite „Haus“ prüft ohne KI, wo es in Home Assistant hakt: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, Reparaturen und Updates. Sie sieht alle Geräte, nicht nur die für Assist freigegebenen.'
+    description: 'Die Seite „Haus“ prüft ohne KI, wo es in Home Assistant hakt: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, Reparaturen und Updates. Sie sieht alle Geräte, nicht nur die für Assist freigegebenen. Dort steht auch, was die KI geändert hat.'
     fields:
       enabled:
         name: Haus-Check einschalten

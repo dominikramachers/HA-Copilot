@@ -407,8 +407,8 @@ Je Befund:
 | `house_access` | Darf |
 |---|---|
 | `off` | nichts, der Eintrag fehlt in der Seitenleiste |
-| `view` | Befunde sehen, erklären lassen, jetzt prüfen |
-| `manage` | zusätzlich ignorieren und beheben lassen |
+| `view` | Befunde sehen, erklären lassen, jetzt prüfen, die Liste der Änderungen sehen |
+| `manage` | zusätzlich ignorieren, beheben lassen und Änderungen zurücknehmen |
 
 Administratoren der App und von Home Assistant haben ohne Eintrag `manage`, alle anderen den Wert aus `house.access_default` (Standard `off`). Ein Eintrag beim Benutzer gilt immer, auch bei Administratoren. „Beheben“ erscheint nur, wenn die Person Home Assistant auch ändern darf (`ha_access: write`). Die Namen betroffener Geräte sieht jede Person mit Zugriff auf die Seite, auch ohne `ha_access` und auch für Entitäten, die nicht für Assist freigegeben sind. Über die Domain ist die Seite gesperrt, wenn `ha_access_via_domain` aus ist.
 
@@ -424,6 +424,22 @@ users:
 ```
 
 Meldungen aufs Handy bei neuen Befunden gibt es noch nicht.
+
+### Änderungen der KI
+
+Der Reiter „Änderungen“ zeigt, was die KI in Home Assistant geändert hat, neueste zuerst, mit Zeit und Person, filterbar nach Art und Person. Festgehalten wird ab der Einrichtung dieser Funktion, auch wenn die Seite „Haus“ abgeschaltet ist; frühere Änderungen fehlen.
+
+| Geändert | Vergleichen | Zurücknehmen |
+|---|---|---|
+| Automationen, Skripte, Szenen, Dashboards | ja | ja |
+| Dashboard-Ressourcen und Dateien unter `www/` | ja | ja |
+| andere Befehle (Umbenennungen, Bereiche, Helfer) | nur, was gesendet wurde | nein |
+| Geräte schalten | nicht festgehalten | nein |
+
+- **Vergleichen** zeigt die Zeilen vorher (−) und nachher (+). Weil darin Codes und Kennwörter stehen können, braucht das `ha_access: write`.
+- **Zurücknehmen** braucht zusätzlich `manage` und fragt nach. Die frühere Fassung wird wiederhergestellt; war etwas neu angelegt, wird es gelöscht. Der heutige Stand bleibt als eigener Eintrag im Protokoll. Wurde seit der Änderung noch etwas daran geändert, warnt die Seite, bevor sie überschreibt.
+- „Chat öffnen“ gibt es nur bei eigenen Einträgen. Änderungen aus privaten (Inkognito-)Chats stehen ohne Verweis auf den Chat im Protokoll.
+- Behalten werden die letzten 200 Einträge (bei sehr großen Inhalten weniger).
 
 ## Skills (ab 0.36.0)
 

@@ -248,6 +248,7 @@ class HaToolbox:
         next_id: Callable[[], int] | None = None,
         attached: bool | Callable[[], bool] = False,
         www_dir: Path | None = None,
+        journal: Callable[..., Awaitable[None]] | None = None,
     ) -> None:
         self.ha = ha
         self.level = level if level in RANK else "none"
@@ -262,6 +263,7 @@ class HaToolbox:
         self._allow_chat = allow_chat
         self.backup_dir = backup_dir
         self.www = www_files.WwwFolder(www_dir) if www_dir else None
+        self._journal = journal
         self._seq = 0
         self._next_id = next_id
         self._registry: dict[str, Any] | None = None
@@ -663,6 +665,11 @@ class HaToolbox:
 
     # ------------------------------------------------------------------ Schreiben
 
+    async def _note(self, **entry: Any) -> None:
+        """Gelungene Änderung ins Protokoll (Seite „Haus“ → „Änderungen“, ``changes.Journal.record``)."""
+        if self._journal is not None:
+            await self._journal(**entry)
+
     def _backup(self, kind: str, ident: str, content: Any) -> str:
         """Alte Fassung vor dem Überschreiben/Löschen sichern (nur die letzten BACKUP_KEEP bleiben)."""
         if self.backup_dir is None or content is None:
@@ -717,10 +724,11 @@ class HaToolbox:
             raise ToolError("kind (automation, script, scene), id und config (Objekt) sind erforderlich.")
         if len(json.dumps(config)) > 200_000:
             raise ToolError("config ist zu groß.")
+        known = True  # Ließ sich die alte Fassung nicht lesen, bietet das Protokoll kein „Zurücknehmen“ an
         try:
             previous = await self.ha.rest("GET", f"/config/{kind}/config/{ident}")
-        except HaApiError:
-            previous = None
+        except HaApiError as exc:
+            previous, known = None, "HTTP 404" in str(exc)
         name = config.get("alias") or config.get("name") or ident
         details = json.dumps(config, ensure_ascii=False, indent=1)[:3500]
         if previous:
@@ -729,6 +737,7 @@ class HaToolbox:
         async def action() -> str:
             saved = self._backup(kind, ident, previous)
             await self.ha.rest("POST", f"/config/{kind}/config/{ident}", config)
+            await self._note(kind=kind, ident=ident, name=str(name), before=previous, wanted=config, before_known=known)
             note = f" Die alte Fassung ist gesichert ({saved})." if saved else ""
             return (f"Gespeichert ({kind} {ident}).{note}" + (" Vorherige Fassung: " + _json(previous, 6000) if previous else ""))
 
@@ -751,6 +760,7 @@ class HaToolbox:
         async def action() -> str:
             saved = self._backup(kind, ident, previous)
             await self.ha.rest("DELETE", f"/config/{kind}/config/{ident}")
+            await self._note(kind=kind, ident=ident, name=str(name), before=previous)
             return f"Gelöscht ({kind} {ident})." + (f" Die alte Fassung ist gesichert ({saved})." if saved else "") + " Vorherige Fassung: " + _json(previous, 6000)
 
         return await self._run(tr("{kind} „{name}“ löschen", kind=kind_name(kind), name=name)[:100], "write", action, details=json.dumps(previous, ensure_ascii=False, indent=1)[:3500])
@@ -788,10 +798,11 @@ class HaToolbox:
         command_get: dict[str, Any] = {"type": "lovelace/config", "force": False}
         if path:
             command_get["url_path"] = path
+        known = True
         try:
             previous = await self.ha.call(command_get)
-        except HaApiError:
-            previous = None
+        except HaApiError as exc:
+            previous, known = None, "config_not_found" in str(exc)
         views = [str(v.get("title") or v.get("path") or "?") for v in (config.get("views") or []) if isinstance(v, dict)]
         details = tr("Dashboard „{path}“, {chars} Zeichen, Ansichten: {views}", path=path or tr("Standard"), chars=len(json.dumps(config)), views=", ".join(views[:12]) or "–")
 
@@ -801,6 +812,7 @@ class HaToolbox:
             if path:
                 command["url_path"] = path
             await self.ha.call(command)
+            await self._note(kind="dashboard", ident=path, name=path, before=previous, wanted=config, before_known=known)
             return "Dashboard gespeichert." + (f" Die alte Fassung ist gesichert ({saved})." if saved else "")
 
         return await self._run(tr("Dashboard „{path}“ speichern", path=path or tr("Standard"))[:100], "write", action, details=details)
@@ -818,13 +830,24 @@ class HaToolbox:
         offset, length = _int(args.get("offset"), 0), _int(args.get("length"), MAX_OUTPUT_CHARS, 1, SLICE_MAX)
 
         async def action() -> str:
-            result = _filter_result(await self.ha.call({"type": kind, **data}), args)
+            raw = await self.ha.call({"type": kind, **data})
+            if mutating:
+                await self._note_command(kind, data, raw)
+            result = _filter_result(raw, args)
             text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), default=str)
             return self._wrap(_window(text, offset, length))
 
         mutating = not (re.search(r"(^|/)(list|get|info|status)(_[a-z_]+)?$", kind) or kind in READ_WS)
         return await self._run(tr("HA-Befehl {kind}", kind=kind)[:100], "write" if mutating else "read", action, details=details)
 
+
+    async def _note_command(self, command: str, data: dict, result: Any) -> None:
+        if command == "lovelace/resources/create" and isinstance(result, dict) and result.get("id"):
+            url = str(data.get("url") or "")
+            await self._note(kind="resource", ident=str(result["id"]), name=url[:120], before=None, wanted={"url": url, "type": data.get("res_type")})
+            return
+        what = next((str(data[k]) for k in ("name", "title", "entity_id", "url_path", "area_id") if data.get(k)), "")
+        await self._note(kind="other", ident=command, name=f"{command}: {what}" if what else command, wanted=data)
 
     # ------------------------------------------------- Ressourcen und eigene Sicherungen (ab 0.69.5)
 
@@ -974,6 +997,10 @@ class HaToolbox:
         async def action() -> str:
             saved = self._backup("resource", ident, {"id": ident, "type": row.get("type"), "mime": mime, "content": before, "url": None if decoded else row.get("url")})
             await self.ha.call({"type": "lovelace/resources/update", "resource_id": ident, "res_type": res_type, "url": url})
+            await self._note(
+                kind="resource", ident=ident, name=", ".join(tags[:3]) or ident,
+                before={"url": row.get("url"), "type": row.get("type")}, wanted={"url": url, "type": res_type},
+            )
             check = ""
             if after is not None:
                 stored = {r["id"]: r for r in await self._resource_rows()}.get(ident)
@@ -997,6 +1024,7 @@ class HaToolbox:
         async def action() -> str:
             saved = self._backup("resource", ident, {"id": ident, "type": row.get("type"), "content": decoded[1] if decoded else None, "url": None if decoded else row.get("url")})
             await self.ha.call({"type": "lovelace/resources/delete", "resource_id": ident})
+            await self._note(kind="resource", ident=ident, name=", ".join(tags[:3]) or ident, before={"url": row.get("url"), "type": row.get("type")})
             return f"Gelöscht (Ressource {ident})." + (f" Die alte Fassung ist gesichert ({saved})." if saved else "")
 
         return await self._run(tr("Ressource {ident} löschen", ident=ident[:10])[:100], "write", action, details=details)
@@ -1160,6 +1188,7 @@ class HaToolbox:
                 if not saved:
                     raise ToolError("Die alte Fassung ließ sich nicht sichern; es wurde nichts geändert.")
             await self._www(self.www.write, rel, data, old)
+            await self._note(kind="file", ident=rel, name=url, before=None if old is None else {"text": before}, wanted={"text": after})
             same = await self._www(self.www.current, rel) == data
             check = " Nachgelesen: Die Datei stimmt mit dem Gewollten überein." if same else " ACHTUNG: Beim Nachlesen weicht die Datei ab; mit ha_files action=read prüfen."
             note = f" Die alte Fassung ist gesichert ({saved})." if saved else ""
