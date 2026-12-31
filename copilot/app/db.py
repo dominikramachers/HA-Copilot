@@ -162,6 +162,26 @@ CREATE TABLE IF NOT EXISTS project_memories (
 );
 """
 
+# Änderungen der KI an Home Assistant (Seite „Haus“, changes.py); before/after sind gepacktes JSON
+CHANGES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ha_changes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          REAL NOT NULL,
+    profile_id  TEXT NOT NULL DEFAULT '',
+    actor       TEXT NOT NULL DEFAULT '',
+    chat_id     TEXT NOT NULL DEFAULT '',
+    kind        TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    ident       TEXT NOT NULL DEFAULT '',
+    name        TEXT NOT NULL DEFAULT '',
+    before      BLOB,
+    after       BLOB,
+    undoable    INTEGER NOT NULL DEFAULT 0,
+    undone_at   REAL,
+    undone_by   TEXT NOT NULL DEFAULT ''
+);
+"""
+
 STATE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS app_state (
     key    TEXT PRIMARY KEY,
@@ -880,6 +900,7 @@ class Store:
             self._conn.execute("ALTER TABLE chat_shares ADD COLUMN opens INTEGER NOT NULL DEFAULT 0")
         self._conn.executescript(RESEARCH_SCHEMA)
         self._conn.executescript(STATE_SCHEMA)
+        self._conn.executescript(CHANGES_SCHEMA)
         self._conn.executescript(OUTFILES_SCHEMA)
         outfile_columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(outfiles)")}
         if "origin" not in outfile_columns:
@@ -2263,6 +2284,40 @@ class Store:
                 "INSERT INTO app_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, value),
             )
+
+    # ------------------------------------------------------------- Änderungen an Home Assistant
+
+    def change_add(self, row: dict[str, Any], *, keep: int, keep_bytes: int) -> None:
+        """Eintrag anlegen und die ältesten verwerfen, sobald Anzahl oder Platz überschritten sind (der neue bleibt immer)."""
+        columns = ("ts", "profile_id", "actor", "chat_id", "kind", "action", "ident", "name", "before", "after", "undoable")
+        with self._lock, self._conn:
+            new = self._conn.execute(
+                f"INSERT INTO ha_changes ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                tuple(int(row[c]) if c == "undoable" else row[c] for c in columns),
+            ).lastrowid
+            total, drop = 0, []
+            rows = self._conn.execute("SELECT id, coalesce(length(before), 0) + coalesce(length(after), 0) AS size FROM ha_changes ORDER BY id DESC").fetchall()
+            for n, old in enumerate(rows):
+                total += old["size"]
+                if old["id"] != new and (n >= keep or total > keep_bytes):
+                    drop.append((old["id"],))
+            self._conn.executemany("DELETE FROM ha_changes WHERE id = ?", drop)
+
+    def change_list(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, ts, profile_id, actor, chat_id, kind, action, ident, name, undoable, undone_at, undone_by FROM ha_changes ORDER BY id DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def change_get(self, change_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM ha_changes WHERE id = ?", (change_id,)).fetchone()
+        return dict(row) if row else None
+
+    def change_undone(self, change_id: int, actor: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE ha_changes SET undone_at = ?, undone_by = ? WHERE id = ?", (time.time(), actor[:100], change_id))
 
     def memory_save(self, scope: str, profile_id: str, topic: str, content: str, author: str = "", origin: str = "") -> dict[str, Any]:
         """Eintrag anlegen oder (gleiches Thema, Groß-/Kleinschreibung egal) aktualisieren."""

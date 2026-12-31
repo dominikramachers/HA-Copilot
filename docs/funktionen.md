@@ -123,11 +123,21 @@ Die KI kann Home Assistant benutzen: Zustände ansehen, Verlauf und Logbuch lese
 
 Was erlaubt ist, hängt von der **Stufe je Benutzer** ab (`none`, `read`, `execute`, `write`, siehe [Benutzer und Rechte](benutzer.md#rechte-der-ki)). Änderungen fragen im Chat nach, Schlösser, Alarmanlagen und Garagentore **immer**. Neustart, Updates, Sicherungen und Benutzerverwaltung sind **nie** möglich. Unter jeder Antwort steht einklappbar, was die KI in Home Assistant getan hat. Vor jeder Änderung an Automationen, Skripten, Szenen und Dashboards sichert das Add-on die alte Fassung (die letzten 60).
 
-Mit der Stufe `write` liest und ändert die KI auch **eigene Karten, die als Datei unter `/local/` liegen** (Ordner `www`), zum Beispiel „Mach die Überschrift meiner Kalenderkarte größer“. Jede Dateiänderung fragt nach und zeigt vollständig, was sich ändert; die alte Fassung wird gesichert, gelöscht wird nichts.
+Mit der Stufe `write` liest und ändert die KI auch **eigene Karten, die als Datei unter `/local/` liegen** (Ordner `www`), zum Beispiel „Mach die Überschrift meiner Kalenderkarte größer“. Jede Dateiänderung fragt nach und zeigt vollständig, was sich ändert; die alte Fassung wird gesichert, gelöscht wird nichts (außer du nimmst auf der Seite „Haus“ eine neu angelegte Datei zurück).
 
 Standardmäßig sieht und bedient die KI nur Entitäten, die du in Home Assistant für Assist freigegeben hast (`chat.ha_limit_to_exposed`).
 
 Mehr: [Zugriff auf Home Assistant](../copilot/DOCS.md#zugriff-auf-home-assistant-ab-0150), [Smarthome-Überblick](../copilot/DOCS.md#smarthome-überblick-ab-0170).
+
+## Haus: was gerade hakt
+
+- **Haus-Check** ohne KI und nur lesend: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, Reparaturen, offene Updates und Verweise auf Entitäten, die es nicht (mehr) gibt
+- Läuft automatisch (Standard alle 6 Stunden) und auf Knopfdruck
+- Je Befund **Erklären**, **Beheben** (im Chat, mit Freigabe) oder **Ignorieren**
+- **Änderungen:** was die KI an Automationen, Skripten, Szenen, Dashboards, Ressourcen und Dateien geändert hat, mit Vorher/Nachher-Vergleich und **Zurücknehmen**
+- **Meldung aufs Handy** bei neuen Befunden, nur an Personen, die die Seite verwalten dürfen
+- **Updates:** vor dem Aktualisieren prüfen lassen, ob die Versionshinweise etwas nennen, das du benutzt
+- Zugriff je Person: keiner, ansehen oder verwalten; ohne Einstellung nur Administratoren
 
 ## Gedächtnis
 
@@ -141,7 +151,7 @@ Die Ansicht ist wie bei Claude aufgebaut (ab 0.59.5): Oben **Suche** und **Hinzu
 
 Im selben Fenster stehen **Meine Anweisungen** (ein Text, der in all deinen Chats mitgeht, etwa „Antworte kurz und duze mich“) und **Aus Claude übernehmen**: Du exportierst dein Gedächtnis bei Claude als ZIP mit Markdown, wählst die Datei hier aus, siehst jeden Fund mit Haken und übernimmst nur, was du willst. Die Vorlieben aus Claude werden zu deinen Anweisungen.
 
-Zusätzlich liest das Add-on selbst einen **Smarthome-Überblick** (Bereiche, Entitäten je Typ, Integrationen, Namen von Automationen) ein und legt ihn als schreibgeschützte Einträge ab. Das kostet keine KI-Nachricht. Es läuft beim ersten Start und danach wöchentlich; mit `chat.memory_enabled: false` ist es aus.
+Zusätzlich liest das Add-on selbst einen **Smarthome-Überblick** (Bereiche, Entitäten je Typ, Integrationen, Namen von Automationen) ein und legt ihn als schreibgeschützte Einträge ab. Das kostet keine KI-Nachricht. Den Hinweis zum Einlesen oben sehen nur Administratoren. Es läuft beim ersten Start und danach wöchentlich; mit `chat.memory_enabled: false` ist es aus.
 
 Mehr: [Projektkontext und Gedächtnis](../copilot/DOCS.md#projektkontext-und-gedächtnis-ab-0160).
 

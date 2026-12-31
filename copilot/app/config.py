@@ -83,6 +83,7 @@ class Profile:
     notify_service: str = ""  # Benachrichtigungsdienst dieser Person, z. B. notify.mobile_app_pixel; leer = keiner
     voice_access: str = ""  # Sprechen mit der KI: on | off; leer = voice_access_default
     server_access: str = ""  # Zugriff auf Linux-Server über den Copiloten: on | off (alle oder keine, keine Abstufung); leer = servers.access_default
+    house_access: str = ""  # Seite „Haus“: off | view | manage; leer = Administratoren manage, sonst house.access_default
     admin: bool = False  # Administrator der App (Übersicht „Alle Personen“); Administratoren von Home Assistant sind es ohnehin
 
 
@@ -179,6 +180,11 @@ class Settings:
     voice_chat_days: int = 30  # Sprachgespräche außerhalb eines Chats nach so vielen Tagen löschen (0 = behalten)
     voice_model: str = VOICE_MODEL  # fest
     # Linux-Server: ein zentraler Hub im Add-on, die Agenten auf den Servern melden sich dort (siehe servers.py)
+    # Seite „Haus“ (Haus-Check, siehe house.py)
+    house_enabled: bool = True  # aus = keine Prüfung, die Seite bleibt verborgen
+    house_access_default: str = "off"  # off | view | manage, pro Benutzer überschreibbar (house_access)
+    house_check_hours: int = 6  # Abstand der automatischen Prüfung
+    house_notify: bool = True  # neue Befunde aufs Handy aller, die die Seite verwalten dürfen
     servers_enabled: bool = False  # Hub einschalten (lauscht auf Port 8101); aus = kein Listener, die Seite „Server“ bleibt verborgen
     server_access_default: str = "off"  # wer auf Server zugreifen darf (on | off), pro Benutzer überschreibbar (server_access)
     server_ha_notifications: bool = False  # Meldungen des Hubs in der Glocke von Home Assistant (Server offline u. Ä.); Standard aus, Zabbix & Co. melden das schon
@@ -252,6 +258,19 @@ class Settings:
             return profile.server_access
         return "on" if profile.admin else self.server_access_default
 
+    def house_level(self, profile: Profile) -> str:
+        """Zugriff auf die Seite „Haus“ (off | view | manage).
+
+        Ein ausdrückliches ``house_access`` im Profil gilt immer; ohne Eintrag verwalten Administratoren der App, alle
+        anderen haben den Standard ``house.access_default``. Administratoren, die nur in Home Assistant Administrator sind,
+        kennt erst ``main.house_level``.
+        """
+        if not self.house_enabled:
+            return "off"
+        if profile.house_access:
+            return profile.house_access
+        return "manage" if profile.admin else self.house_access_default
+
     def web_level(self, profile: Profile) -> str:
         """Darf diese Person die Websuche nutzen? (on | off)"""
         return profile.web_access or self.web_access_default
@@ -273,6 +292,7 @@ USD_EUR_RATE_DEFAULT = 0.92
 WEB_ACCESS_LEVELS = ("on", "off")
 VOICE_ACCESS_LEVELS = ("on", "off")
 SERVER_ACCESS_LEVELS = ("on", "off")  # bewusst nur ganz oder gar nicht: keine gemischten Rechte
+HOUSE_ACCESS_LEVELS = ("off", "view", "manage")
 _HUB_ADDRESS_RE = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?$")
 _NOTIFY_RE = re.compile(r"^notify\.[a-z0-9_]{1,80}$")
 CONNECTOR_ACCESS_LEVELS = ("none", "use", "own", "global")  # none = keine, use = globale nutzen, own = zusätzlich eigene, global = zusätzlich globale verwalten
@@ -465,13 +485,16 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         server_access = _optional(entry, "server_access").lower()
         if server_access and server_access not in SERVER_ACCESS_LEVELS:
             raise ConfigError(f"server_access bei Profil {profile_id!r} muss on oder off sein")
+        house_access = _optional(entry, "house_access").lower()
+        if house_access and house_access not in HOUSE_ACCESS_LEVELS:
+            raise ConfigError(f"house_access bei Profil {profile_id!r} muss off, view oder manage sein")
         notify_service = _optional(entry, "notify_service").lower()
         if notify_service and not _NOTIFY_RE.match(notify_service):
             raise ConfigError(f"notify_service bei Profil {profile_id!r} muss ein Benachrichtigungsdienst wie notify.mobile_app_pixel sein")
         profile = Profile(
             id=profile_id, label=label, ha_user_id=ha_user_id, entra_upn=entra_upn, ha_user=ha_user,
             ha_access=ha_access, connector_access=connector_access, web_access=web_access, notify_service=notify_service,
-            voice_access=voice_access, server_access=server_access, admin=_flag(entry.get("admin")),
+            voice_access=voice_access, server_access=server_access, house_access=house_access, admin=_flag(entry.get("admin")),
         )
         for key in seen:
             value = getattr(profile, key)
@@ -582,6 +605,22 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
     voice_access_default = str(voice.get("access_default") or "off").strip().lower()
     if voice_access_default not in VOICE_ACCESS_LEVELS:
         raise ConfigError("voice.access_default muss on oder off sein")
+    house = _group(raw, "house", "enabled, access_default, check_hours, notify")
+    house_access_default = str(house.get("access_default") or "off").strip().lower()
+    if house_access_default not in HOUSE_ACCESS_LEVELS:
+        raise ConfigError("house.access_default muss off, view oder manage sein")
+    house_enabled = house.get("enabled", True)
+    if not isinstance(house_enabled, bool):
+        raise ConfigError("house.enabled muss true oder false sein")
+    house_notify = house.get("notify", True)
+    if not isinstance(house_notify, bool):
+        raise ConfigError("house.notify muss true oder false sein")
+    try:
+        house_check_hours = int(house.get("check_hours", 6))
+    except (TypeError, ValueError):
+        raise ConfigError("house.check_hours muss eine Zahl von 1 bis 168 sein (Stunden)") from None
+    if not 1 <= house_check_hours <= 168:
+        raise ConfigError("house.check_hours muss eine Zahl von 1 bis 168 sein (Stunden)")
     servers = _group(raw, "servers", "enabled, access_default, hub_address, ha_notifications")
     server_access_default = str(servers.get("access_default") or "off").strip().lower()
     if server_access_default not in SERVER_ACCESS_LEVELS:
@@ -740,6 +779,10 @@ def parse_settings(raw: dict[str, Any], ingress_peers: frozenset[str] | None = N
         image_limit_month=image_limit_month,
         image_keep_days=image_keep_days,
         voice_access_default=voice_access_default,
+        house_enabled=house_enabled,
+        house_access_default=house_access_default,
+        house_check_hours=house_check_hours,
+        house_notify=house_notify,
         servers_enabled=servers_enabled,
         server_access_default=server_access_default,
         server_ha_notifications=server_ha_notifications,

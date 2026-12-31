@@ -1110,7 +1110,14 @@ async function openFromNotification() {
     const rest = params.toString();
     history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
   }
+  const view = params.get("view") || "";
+  if (view) {
+    params.delete("view");
+    const rest = params.toString();
+    history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
+  }
   await loadRunning();
+  if (view === "house" && state.me.house) { await openHouse(); return; } // Meldung zum Haus-Check
   await openWaiting(wanted);
 }
 
@@ -2062,10 +2069,11 @@ function overviewDismiss(status) {
   renderOverviewNotice(status);
 }
 
-// Hinweis oben: läuft gerade / fertig (24 Stunden lang, wegklickbar) / fehlgeschlagen (mit „Erneut versuchen“)
+// Hinweis oben, nur für Administratoren: läuft gerade / fertig (24 Stunden lang, wegklickbar) / fehlgeschlagen (mit „Erneut versuchen“)
 function renderOverviewNotice(status) {
   const box = $("ov-notices");
   box.replaceChildren();
+  if (!state.me?.overview_notice) status = null;
   const recent = status?.finished_at && Date.now() - status.finished_at * 1000 < OV_RECENT_MS && !overviewSeen(status);
   let row = null;
   if (status?.state === "running") {
@@ -8843,6 +8851,7 @@ function setView(view) {
   $("schedules").hidden = view !== "schedules";
   $("skills").hidden = view !== "skills";
   $("servers").hidden = view !== "servers";
+  $("house").hidden = view !== "house";
   if (view !== "servers" && typeof srvStop === "function") srvStop();
   $("allchats").hidden = view !== "allchats";
   $("project").hidden = view !== "project";
@@ -8854,6 +8863,7 @@ function setView(view) {
   $("nav-schedules").classList.toggle("active", view === "schedules");
   $("nav-skills").classList.toggle("active", view === "skills");
   $("nav-servers").classList.toggle("active", view === "servers");
+  $("nav-house").classList.toggle("active", view === "house");
 }
 
 function stampText(ts) {
@@ -9570,6 +9580,7 @@ function searchActions() {
     { icon: "skill", label: tr("Plugins"), run: () => openSkills() },
     { icon: "code", label: tr("Artefakte"), run: () => openArtifactLibrary() },
   ];
+  if (state.me?.house) list.push({ icon: "check", label: tr("Haus"), run: () => openHouse() });
   if (state.me?.schedules) list.push({ icon: "clock", label: tr("Geplant"), run: () => openSchedules() });
   if (state.me?.servers) list.push({ icon: "server", label: tr("Server"), run: () => openServers() });
   if (state.me?.memory) list.push({ icon: "memory", label: tr("Gedächtnis"), run: () => openMemory() });
@@ -11146,6 +11157,7 @@ async function init() {
   $("new-chat").addEventListener("click", () => startNew());
   $("nav-schedules").addEventListener("click", () => { openSchedules().catch(() => {}); });
   $("nav-search").addEventListener("click", () => { openSearch().catch(() => {}); });
+  $("nav-house").addEventListener("click", () => { openHouse().catch(() => {}); });
   $("nav-skills").addEventListener("click", () => { openSkills().catch(() => {}); });
   $("nav-shared").addEventListener("click", () => { openSharedChats().catch(() => {}); });
   $("nav-artifacts").addEventListener("click", () => { openArtifactLibrary().catch(() => {}); });
@@ -11201,13 +11213,15 @@ async function init() {
     state.web = webStored !== "off";
     useChatModel(null);
     $("nav-schedules").hidden = !state.me.schedules;
+    $("nav-house").hidden = !state.me.house;
+    houseBadge(state.me.house_open);
     $("tools").addEventListener("click", () => { toolsMenu().catch(() => {}); });
     syncTopbar();
     renderNotices(state.me.setup_open
       ? [{ id: "setup", level: "warn", text: state.me.setup_open, action: { label: tr("Schritte anzeigen"), run: () => { openSetup().catch(() => {}); } } }, ...state.me.notices]
       : state.me.notices);
     renderNotices(limitNotices(state.me.limits), $("limit-notices"));
-    if (state.me.overview) pollOverview().catch(() => {});
+    if (state.me.overview_notice) pollOverview().catch(() => {});
     $("side-foot").classList.toggle("has-menu", accountEntries().length > 0);
     if (state.me.app_name) document.title = state.me.app_name;
     setTitle(idleTitle());
@@ -11229,6 +11243,7 @@ async function init() {
     else if (view === "skills") await openSkills(["connectors", "skills"].includes(detail) ? detail : "all");
     else if (view === "schedules" && state.me.schedules) await openSchedules();
     else if (view === "servers" && state.me.servers) await openServers(["updates", "activity", "add"].includes(detail) ? detail : "overview");
+    else if (view === "house" && state.me.house) await openHouse(detail);
     else if (view === "allchats") await openAllChats(["shared", "archived"].includes(detail) ? detail : "active");
     else if (view === "project" && projectOf(detail)) await openProject(detail);
     else if (again && state.chats.some((c) => c.id === again)) await selectChat(again);

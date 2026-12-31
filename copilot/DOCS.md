@@ -26,6 +26,7 @@ Diese Seite ist die ausführliche Referenz. Sie behandelt: Profile, Zugang über
 | `voice` | Sprechen mit der KI | Wer sprechen darf, Stimme, Aufbewahrung, eigener OpenAI-Schlüssel mit Ablaufdatum |
 | `domain` | Domain-Zugang (Entra) | Öffentliche Adresse, Entra-Angaben mit Ablaufdatum, Anmeldedauer, vertrauenswürdige Proxys, `ha_url` |
 | `servers` | Linux-Server | Hub für Linux-Server ein/aus (`enabled`), Standard-Zugriff (`access_default`), Adresse des Hubs (`hub_address`), Meldungen des Hubs in Home Assistant (`ha_notifications`, Standard aus) |
+| `house` | Haus | Seite „Haus“ ein/aus (`enabled`), Zugriff für alle ohne eigenen Eintrag (`access_default`), Abstand der automatischen Prüfung in Stunden (`check_hours`), neue Befunde aufs Handy (`notify`) |
 | `look` | Personalisierung | App-Name, Sprache, Anmeldeseite, Logo, Theme |
 | `global` | Globale Einstellungen | `restore_snapshot`, `export_database` |
 
@@ -41,6 +42,7 @@ Hier legst du fest, wer die App nutzen darf, und nur hier. Die App selbst hat ke
 | `label` | Optional. Anzeigename in der Oberfläche. Leer: es gilt `ha_user`. |
 | `ha_user_id` | Alternativ die Benutzer-ID (32 Hex-Zeichen). Nur nötig, wenn der Name nicht eindeutig ist oder HA nicht antwortet; hat Vorrang vor `ha_user`. |
 | `entra_upn` | Optional. UPN des Entra-Kontos, so wie ihn Entra im Token als `preferred_username` liefert (bei Gastkonten die E-Mail-Adresse des Gastes, nicht der `…#EXT#…`-Name). Beim ersten Login über die Domain wird daran die Entra-Objekt-ID (`oid`) fest an das Profil gebunden. Ab dann zählt nur noch die `oid`. |
+| `house_access` | Optional. Zugriff auf die Seite „Haus“: `off`, `view` oder `manage` (siehe „Seite Haus“). |
 | `id` | Optional. Interner, stabiler Schlüssel (Kleinbuchstaben, Ziffern, `-`, `_`). Leer: wird aus dem Anzeigenamen gebildet. **Die Chats gehören diesem Schlüssel.** Nach dem Anlegen nicht mehr ändern. |
 
 Pro Benutzer sind alle Wege kombinierbar: nur Home Assistant, nur Domain oder beides, und beides führt auf dieselben Chats.
@@ -376,7 +378,89 @@ Damit die KI deine Home-Assistant-Umgebung von Anfang an kennt, liest das Add-on
 - **Wer sieht es:** alle Profile mit Zugriff auf Home Assistant (mindestens `read`); Profile mit `none` sehen den Überblick nicht, und die KI bekommt ihn für sie nicht. Anders als die KI-Werkzeuge ist der Überblick nicht auf in Assist freigegebene Entitäten beschränkt; wer das nicht möchte, schaltet das Gedächtnis aus.
 - **Für die KI:** Die wichtigsten Einträge (System, Etagen und Bereiche, Entitäten je Typ, Integrationen, Personen) stehen im Kontext, höchstens etwa 3500 Zeichen; den Rest liest sie mit `overview_read` (ohne Thema: Liste der Themen). Das Gespräch bleibt dadurch schlank.
 - **Ablage:** Jeder Lauf ersetzt die „HA · “-Einträge vollständig (alles oder nichts; schlägt ein Lauf fehl, bleibt der alte Stand). Sie zählen nicht gegen die 150 Einträge des Haushalts, erscheinen nicht in der Liste „Haushalt“ und sind weder von der KI noch von Hand änderbar. Eigene Einträge mit dem Thema „HA · …“ sind nicht möglich.
-- **Status:** Während des Einlesens zeigt ein Hinweis oben den Fortschritt (Schritt x von 7), danach kurz das Ergebnis oder bei Fehlern „Erneut versuchen“. Im Dialog „Gedächtnis“ zeigt der Bereich „Home Assistant-Überblick“ Stand, Anzahl und die Einträge.
+- **Status:** Administratoren der App (Profil-Schalter `admin` oder Administrator in Home Assistant) sehen während des Einlesens oben einen Hinweis mit dem Fortschritt (Schritt x von 7), danach kurz das Ergebnis oder bei Fehlern „Erneut versuchen“. Andere Personen sehen diesen Hinweis nicht. Im Dialog „Gedächtnis“ zeigt der Bereich „Home Assistant-Überblick“ Stand, Anzahl und die Einträge.
+
+## Seite „Haus“ (Haus-Check)
+
+Die Seite „Haus“ in der Seitenleiste zeigt, wo es in Home Assistant gerade hakt. Der Haus-Check liest nur und braucht keine KI, kostet also nichts vom Nutzungslimit. Er läuft automatisch (Standard alle 6 Stunden), nach dem Start und mit „Jetzt prüfen“.
+
+| Befund | Wann | Stufe |
+|---|---|---|
+| Gerät nicht erreichbar | zwei oder mehr seiner Entitäten (oder alle) seit 30 Minuten nicht verfügbar | Prüfen |
+| Schloss, Heizung, Warmwasser, Alarmanlage, Sirene oder Melder für Rauch, Gas, CO, Wasser oder Sicherheit nicht erreichbar | auch bei einer einzigen Entität | Dringend |
+| Entitäten ohne Gerät nicht erreichbar | je Integration | Prüfen |
+| Verwaiste Einträge | keine Integration liefert sie mehr | Aufräumen |
+| Schwache Batterie | unter 20 % oder als schwach gemeldet | Prüfen |
+| Automation fehlgeschlagen | der letzte Lauf endete mit einem Fehler | Dringend |
+| Reparatur | von Home Assistant gemeldet | je nach Meldung |
+| Update verfügbar | Update-Entität ist `on` | Hinweis |
+| Fehlende Entitäten | eine Automation, ein Skript, eine Szene oder ein Dashboard nennt eine Entität, die es nicht gibt | Dringend bei eingeschalteten Automationen, sonst Prüfen; nur in Vorlagen genannt: Hinweis |
+
+Für die Suche nach fehlenden Entitäten liest der Haus-Check die Konfigurationen aller Automationen, Skripte, Szenen und Dashboards. Entitäten, die nur in Vorlagen (Templates) stehen, lassen sich nicht sicher erkennen und sind entsprechend gekennzeichnet. Blueprints, YAML-Dateien und Karten, die ihre Entitäten selbst zusammensuchen, werden dabei nicht vollständig erfasst.
+
+Die Begleit-App auf Handys (`mobile_app`) zählt nicht als ausgefallenes Gerät. Ist eine Abfrage nicht möglich (zum Beispiel Automationsläufe), nennt die Seite das.
+
+Je Befund:
+
+- **Erklären** und **Beheben** legen eine Frage mit den Fakten in einen neuen Chat. Gesendet wird erst, wenn du sie abschickst. Änderungen macht die KI nur nach der gewohnten Freigabe.
+- **Ignorieren** blendet den Befund für 7 Tage oder dauerhaft aus, für alle. Unter „Ignoriert“ lässt er sich wieder anzeigen.
+
+### Wer die Seite sieht
+
+| `house_access` | Darf |
+|---|---|
+| `off` | nichts, der Eintrag fehlt in der Seitenleiste |
+| `view` | Befunde sehen, erklären lassen, jetzt prüfen, die Liste der Änderungen sehen |
+| `manage` | zusätzlich ignorieren, beheben lassen und Änderungen zurücknehmen |
+
+Administratoren der App und von Home Assistant haben ohne Eintrag `manage`, alle anderen den Wert aus `house.access_default` (Standard `off`). Ein Eintrag beim Benutzer gilt immer, auch bei Administratoren. „Beheben“ erscheint nur, wenn die Person Home Assistant auch ändern darf (`ha_access: write`). Die Namen betroffener Geräte sieht jede Person mit Zugriff auf die Seite, auch ohne `ha_access` und auch für Entitäten, die nicht für Assist freigegeben sind. Über die Domain ist die Seite gesperrt, wenn `ha_access_via_domain` aus ist.
+
+```yaml
+house:
+  enabled: true
+  access_default: "off"
+  check_hours: 6        # 1 bis 168
+  notify: true          # neue Befunde aufs Handy
+users:
+  profiles:
+    - name: Sina
+      house_access: view
+```
+
+### Meldungen aufs Handy
+
+Findet eine Prüfung etwas Neues, geht **eine** gebündelte Meldung (Anzahl und die ersten drei Befunde) aufs Handy aller Personen mit `manage`. Wer nur ansehen darf oder keinen Zugriff hat, bekommt nichts. Antippen öffnet die Seite „Haus“ (dafür braucht es die eigene Domain bzw. den App-Zugang wie bei den anderen Meldungen).
+
+- Die allererste Prüfung merkt sich nur den Bestand und meldet nichts.
+- Nicht gemeldet werden ignorierte Befunde und reines Aufräumen. Ein Befund zählt erst wieder als neu, wenn er länger als 24 Stunden verschwunden war.
+- Es gelten die eigenen Einstellungen unter Benachrichtigungen (Geräte, Ruhe). Wer die Oberfläche gerade offen hat, bekommt keine Meldung.
+- `house.notify: false` schaltet diese Meldungen für alle ab.
+
+### Updates vor dem Aktualisieren prüfen
+
+Der Reiter „Updates“ listet die offenen Updates. **Prüfen** (nur `manage`) holt die Versionshinweise (aus Home Assistant oder von der Seite, auf die das Update verweist) und lässt die KI sie mit dem vergleichen, was die Installation benutzt: Integrationen, Aktionen, Auslöser, Bedingungen und Kartenarten. Übergeben werden nur diese Namen, keine Werte. Das Ergebnis lautet **Nichts gefunden**, **Vorher ansehen** oder **Anpassen nötig**, mit kurzer Begründung, und gilt für genau diese Version.
+
+- Die Prüfung läuft nur auf Knopfdruck, nutzt das Standardmodell der Person und zählt zu ihrer Nutzung.
+- Versionshinweise sind fremder Inhalt: Die Anfrage läuft ohne Werkzeuge, die Antwort wird nur angezeigt. „Im Chat ansehen“ legt sie in einen neuen Chat, den du selbst abschickst.
+- Sind keine Versionshinweise abrufbar, gibt es keine Einschätzung.
+- „Nichts gefunden“ ist keine Garantie: Geprüft werden nur die Hinweise zur neuesten Version, nicht die zu übersprungenen Zwischenversionen, und sehr lange Hinweise werden gekürzt.
+- Installiert wird hier nichts.
+
+### Änderungen der KI
+
+Der Reiter „Änderungen“ zeigt, was die KI in Home Assistant geändert hat, neueste zuerst, mit Zeit und Person, filterbar nach Art und Person. Festgehalten wird ab der Einrichtung dieser Funktion, auch wenn die Seite „Haus“ abgeschaltet ist; frühere Änderungen fehlen.
+
+| Geändert | Vergleichen | Zurücknehmen |
+|---|---|---|
+| Automationen, Skripte, Szenen, Dashboards | ja | ja |
+| Dashboard-Ressourcen und Dateien unter `www/` | ja | ja |
+| andere Befehle (Umbenennungen, Bereiche, Helfer) | nur, was gesendet wurde | nein |
+| Geräte schalten | nicht festgehalten | nein |
+
+- **Vergleichen** zeigt die Zeilen vorher (−) und nachher (+). Weil darin Codes und Kennwörter stehen können, braucht das `ha_access: write`.
+- **Zurücknehmen** braucht zusätzlich `manage` und fragt nach. Die frühere Fassung wird wiederhergestellt; war etwas neu angelegt, wird es gelöscht. Der heutige Stand bleibt als eigener Eintrag im Protokoll. Wurde seit der Änderung noch etwas daran geändert, warnt die Seite, bevor sie überschreibt.
+- „Chat öffnen“ gibt es nur bei eigenen Einträgen. Änderungen aus privaten (Inkognito-)Chats stehen ohne Verweis auf den Chat im Protokoll.
+- Behalten werden die letzten 200 Einträge (bei sehr großen Inhalten weniger).
 
 ## Skills (ab 0.36.0)
 

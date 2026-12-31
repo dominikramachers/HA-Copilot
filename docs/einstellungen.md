@@ -29,6 +29,7 @@ In der Konfigurationsdatei: `users:` mit den Feldern darunter.
 | `web_access` | `on` \| `off` | **Websuche (optional).** on = die KI darf für diesen Benutzer im Web suchen und Seiten lesen, off = nicht. Leer: es gilt der Standard dieser Option in der Gruppe „Chat (Claude & OpenAI)“ bzw. „Sprechen mit der KI“. |
 | `voice_access` | `on` \| `off` | **Sprechen mit der KI (optional).** on = diese Person darf per Sprache mit der KI sprechen (Mikrofon-Knopf im Chat), off = nicht. Leer: es gilt der Standard dieser Option in der Gruppe „Chat (Claude & OpenAI)“ bzw. „Sprechen mit der KI“. |
 | `server_access` | `on` \| `off` | **Zugriff auf Linux-Server (optional).** on = diese Person darf über den Copiloten auf alle angebundenen Linux-Server zugreifen (Seite „Server“, Befehle der KI mit Zulassungshinweis), off = nicht. Es gibt bewusst nur ganz oder gar nicht, keine Abstufungen und keine Rechte pro Server. Leer: Administratoren der App (auch Administratoren von Home Assistant) haben Zugriff, alle anderen der Standard der Gruppe „Linux-Server“. Mit off schließt du einen Administrator aus. Wirkt nur bei eingeschaltetem Server-Hub. |
+| `house_access` | `off` \| `view` \| `manage` | **Seite „Haus“ (optional).** off = diese Person sieht die Seite nicht, view = Befunde ansehen und erklären lassen, manage = zusätzlich beheben und ignorieren. Beheben ändert Home Assistant nur, wenn die Person auch ha_access write hat. Leer: Administratoren der App (auch Administratoren von Home Assistant) haben manage, alle anderen den Standard der Gruppe „Haus“. |
 | `admin` | an/aus | **Administrator der App (optional).** An = diese Person sieht unter Einstellungen → Nutzung die Übersicht „Alle Personen“ (wer wie viel genutzt hat, nur Zahlen, keine Inhalte). Administratoren von Home Assistant sind es automatisch; dieses Feld ist für Personen, die in Home Assistant keine Administratoren sind, oder für die Anmeldung über die Domain. Leer/aus: nur wer in Home Assistant Administrator ist. Administratoren dürfen außerdem auf die Linux-Server zugreifen, sofern der Server-Hub an ist und bei ihnen nicht `server_access: off` steht. |
 | `notify_service` | Text | **Benachrichtigungsdienst (optional).** Home-Assistant-Dienst, über den dieser Benutzer aufs Handy benachrichtigt wird, z. B. notify.mobile_app_pixel (siehe Entwicklerwerkzeuge → Aktionen, Suche „notify“). Vorgabe für die Geräte dieser Person (jede Person wählt ihre Geräte selbst unter Einstellungen → Benachrichtigungen; ohne Auswahl gelten die Geräte ihrer Person in Home Assistant). Leer: keine Vorgabe. |
 | `id` | a–z, 0–9, `-`, `_` (2 bis 32 Zeichen) | **Kurzname (optional).** Interne Kennung, a–z, 0–9, Bindestrich. Leer lassen: wird aus dem Anzeigenamen gebildet. Nachträglich nicht mehr ändern, die Chats hängen daran. |
@@ -116,6 +117,19 @@ In der Konfigurationsdatei: `domain:` mit den Feldern darunter.
 | `domain.public_trusted_proxies` | Liste | leer | **Vertrauenswürdige Proxys.** Adressen von Reverse-Proxys (z. B. Cloudflare-Tunnel-Container), deren Weiterleitungs-Header gelten dürfen. |
 | `domain.app_access` | an/aus | aus | **Mobile App zulassen.** Erlaubt der App „HA Copilot“ für iPhone und iPad, sich über die Domain anzumelden. Aus ist der Standard; die Geräte siehst und sperrst du in den Einstellungen unter „Geräte“. |
 | `domain.device_days` | Zahl 1 bis 180 | `90` | **Gültigkeit eines App-Geräts (Tage).** Wie lange ein Gerät ohne Erneuerung angemeldet bleibt (1–180). Die App erneuert sich bei Nutzung selbst. |
+
+## Haus (`house`)
+
+Die Seite „Haus“ zeigt, wo es in Home Assistant hakt. Ausführlich in der [Dokumentation](../copilot/DOCS.md#seite-haus-haus-check).
+
+In der Konfigurationsdatei: `house:` mit den Feldern darunter.
+
+| Option | Werte | Standard | Bedeutung |
+|---|---|---|---|
+| `house.enabled` | an/aus | an | **Haus-Check einschalten.** An (Standard): es wird geprüft, die Seite „Haus“ erscheint für alle mit Zugriff. Aus: keine Prüfung, keine Seite. |
+| `house.access_default` | `off` \| `view` \| `manage` | `off` | **Standard – wer darf die Seite sehen.** Gilt für alle Benutzer ohne eigene Angabe, die keine Administratoren sind: off (Standard) = niemand, view = ansehen, manage = auch beheben und ignorieren. Administratoren haben ohne eigene Angabe immer manage. |
+| `house.check_hours` | Zahl 1 bis 168 | `6` | **Prüfabstand in Stunden.** Wie oft von selbst geprüft wird (1–168, Standard 6). Auf der Seite lässt sich jederzeit auch sofort prüfen. |
+| `house.notify` | an/aus | an | **Neue Befunde aufs Handy.** An (Standard): findet eine Prüfung etwas Neues, geht eine gebündelte Meldung an die Handys aller, die die Seite verwalten dürfen (manage), nicht an „nur ansehen“. |
 
 ## Linux-Server (`servers`)
 

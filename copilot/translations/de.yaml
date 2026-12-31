@@ -34,6 +34,9 @@ configuration:
           server_access:
             name: Zugriff auf Linux-Server (optional)
             description: 'on = diese Person darf über den Copiloten auf alle angebundenen Linux-Server zugreifen (Seite „Server“, Befehle der KI mit Zulassungshinweis), off = nicht. Es gibt bewusst nur ganz oder gar nicht, keine Abstufungen und keine Rechte pro Server. Leer: Administratoren der App (auch Administratoren von Home Assistant) haben Zugriff, alle anderen der Standard der Gruppe „Linux-Server“. Mit off schließt du einen Administrator aus. Wirkt nur bei eingeschaltetem Server-Hub.'
+          house_access:
+            name: Seite „Haus“ (optional)
+            description: 'off = diese Person sieht die Seite nicht, view = Befunde ansehen und erklären lassen, manage = zusätzlich beheben und ignorieren. Beheben ändert Home Assistant nur, wenn die Person auch ha_access write hat. Leer: Administratoren der App (auch Administratoren von Home Assistant) haben manage, alle anderen den Standard der Gruppe „Haus“.'
           admin:
             name: Administrator der App (optional)
             description: 'An = diese Person sieht unter Einstellungen → Nutzung die Übersicht „Alle Personen“ (wer wie viel genutzt hat, nur Zahlen, keine Inhalte). Administratoren von Home Assistant sind es automatisch; dieses Feld ist für Personen, die in Home Assistant keine Administratoren sind, oder für die Anmeldung über die Domain. Leer/aus: nur wer in Home Assistant Administrator ist. Administratoren dürfen außerdem auf die Linux-Server zugreifen, sofern der Server-Hub an ist und bei ihnen nicht `server_access: off` steht.'
@@ -206,6 +209,22 @@ configuration:
       device_days:
         name: Gültigkeit eines App-Geräts (Tage)
         description: Wie lange ein Gerät ohne Erneuerung angemeldet bleibt (1–180). Die App erneuert sich bei Nutzung selbst.
+  house:
+    name: Haus
+    description: 'Die Seite „Haus“ prüft ohne KI, wo es in Home Assistant hakt: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, Reparaturen und Updates. Sie sieht alle Geräte, nicht nur die für Assist freigegebenen. Dort steht auch, was die KI geändert hat, und offene Updates lassen sich auf Wunsch vorab von der KI prüfen.'
+    fields:
+      enabled:
+        name: Haus-Check einschalten
+        description: 'An (Standard): es wird geprüft, die Seite „Haus“ erscheint für alle mit Zugriff. Aus: keine Prüfung, keine Seite.'
+      access_default:
+        name: Standard – wer darf die Seite sehen
+        description: 'Gilt für alle Benutzer ohne eigene Angabe, die keine Administratoren sind: off (Standard) = niemand, view = ansehen, manage = auch beheben und ignorieren. Administratoren haben ohne eigene Angabe immer manage.'
+      check_hours:
+        name: Prüfabstand in Stunden
+        description: 'Wie oft von selbst geprüft wird (1–168, Standard 6). Auf der Seite lässt sich jederzeit auch sofort prüfen.'
+      notify:
+        name: Neue Befunde aufs Handy
+        description: 'An (Standard): findet eine Prüfung etwas Neues, geht eine gebündelte Meldung an die Handys aller, die die Seite verwalten dürfen (manage), nicht an „nur ansehen“.'
   servers:
     name: Linux-Server
     description: 'Ein zentraler Hub im Add-on, bei dem sich die Agenten Ihrer Linux-Server melden. Der Hub lauscht auf Port 8101 (unter „Netzwerk“ des Add-ons einen Host-Port eintragen; nur im Heimnetz oder VPN erreichbar machen, nie ins Internet öffnen).'

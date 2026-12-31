@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import functools
 import hashlib
 import html
 import ipaddress
@@ -107,6 +108,10 @@ from .server_routes import register_server_routes
 from .server_tools import ServerToolbox
 from .github_tools import GITHUB_NOTE, GITHUB_OFF_NO_TOKEN, GITHUB_OFF_NOTE, GithubToolbox, level_text as github_level_text
 from .ha_scan import OverviewScanner
+from .changes import Journal
+from .house import HouseCheck, headline as house_headline
+from .house_routes import register_house_routes
+from .house_updates import UpdateAdvisor
 from .db import DESCRIPTION_MAX, INSTRUCTIONS_MAX, Store
 from .ha_login import HaLoginClient, HaLoginError
 from .identity import AccessDenied, Registry, resolve_entra, resolve_ingress
@@ -136,6 +141,7 @@ AGENT_BIN_DIR = Path(os.environ.get("COPILOT_AGENT_DIR", "/opt/copilot/agent-bin
 VAULT_PATH = DB_PATH.parent / "connector.key"  # Schlüssel der Konnektoren: im Datenordner, nicht im Config-Ordner und nicht in den Schnappschüssen
 TITLE_TIMEOUT = 40  # Sekunden für den automatischen Chat-Titel
 SUMMARY_TIMEOUT = 240  # Sekunden für das Zusammenfassen eines langen Verlaufs
+ADVICE_TIMEOUT = 180  # Sekunden für eine Einschätzung des Update-Beraters
 SWEEP_SECONDS = 1800  # Aufräumen der Zwischendateien des Claude-Programms
 DELETE_WORDS = ("LÖSCHEN", "DELETE")  # eines davon muss zur Sicherheit eingetippt werden, bevor alle Chats gelöscht werden (die Oberfläche zeigt das Wort ihrer Sprache)
 KEEPALIVE_SECONDS = 15  # Cloudflare trennt Verbindungen, über die ~100 s nichts fließt
@@ -1042,6 +1048,7 @@ def register_chat_routes(
     connectors: ConnectorService | None = None,
     github_accounts: GithubAccounts | None = None,
     voice: VoiceService | None = None,
+    house: HouseCheck | None = None,
 ) -> None:
     """Chat-API; für Ingress und Domain identisch, nur die Zuordnung der Person unterscheidet sich."""
     # „In diesem Chat immer zulassen“: gilt für Ingress und Domain zusammen (dieselbe Person, derselbe Chat, egal an welchem Gerät)
@@ -1058,6 +1065,8 @@ def register_chat_routes(
     if moved := store.replace_models(settings.model_replacements()):
         log.info("Gespeicherte Modellwahlen auf den Nachfolger umgestellt: %d", moved)
     server_hub = serverlib.hub_for(store, settings, SERVER_DIR, AGENT_BIN_DIR)
+    # Was die KI in Home Assistant ändert, für „Haus“ → „Änderungen“ (auch wenn die Seite aus ist)
+    journal = Journal(store, ha, HA_CONFIG_DIR / "www") if ha is not None and ha.enabled else None
 
     def voice_gender(profile_id: str) -> str:
         """Gewählte Stimme der Person beim Sprechen (Standard weiblich)."""
@@ -1172,6 +1181,35 @@ def register_chat_routes(
             return False
         return await is_admin(profile)
 
+    async def house_level(profile: Profile) -> str:
+        """Zugriff auf die Seite „Haus“: ``house_access``/Standard (``Settings.house_level``), Administratoren (auch die nur
+        in Home Assistant eingetragenen) verwalten, solange das Profil nichts anderes sagt. Über die Domain nur, wenn dort
+        überhaupt Zugriff auf Home Assistant erlaubt ist."""
+        if house is None or not settings.house_enabled or (channel == "public" and not settings.ha_access_via_domain):
+            return "off"
+        level = settings.house_level(profile)
+        if level != "manage" and not profile.house_access and await is_admin(profile):
+            return "manage"
+        return level
+
+    async def house_new(findings: list[dict]) -> None:
+        """Neue Befunde im Haus: eine gebündelte Meldung aufs Handy aller, die die Seite verwalten dürfen (nicht „nur ansehen“)."""
+        if not settings.house_notify:
+            return
+        title = tr("Haus: 1 neuer Befund") if len(findings) == 1 else tr("Haus: {n} neue Befunde", n=len(findings))
+        lines = [house_headline(f) for f in findings[:3]]
+        if len(findings) > 3:
+            lines.append(tr("und {n} weitere", n=len(findings) - 3))
+        for profile in settings.profiles:
+            level = settings.house_level(profile)
+            if level != "manage" and not profile.house_access and await is_admin(profile):
+                level = "manage"
+            if level == "manage":
+                notifier.spawn_text(profile, "copilot-house", title, "\n".join(lines), view="house")
+
+    if house is not None:
+        house.on_new = house_new
+
     if scheduler is not None:  # geplante Aufgaben dürfen die Server ansehen (nur lesen), wenn die Person es im Chat dürfte
         scheduler.server_hub = server_hub
         scheduler.server_allowed = server_allowed
@@ -1216,8 +1254,9 @@ def register_chat_routes(
 
     @app.get("/api/me")
     async def me(profile: Profile = Depends(current_profile)) -> dict:
+        admin = await is_admin(profile)
         return {
-            "usage_all": await is_admin(profile),  # darf die Verbrauchsübersicht „Alle Personen“ sehen
+            "usage_all": admin,  # darf die Verbrauchsübersicht „Alle Personen“ sehen
             "id": profile.id,
             "label": profile.label,
             "picture": bool(profile.ha_user_id) and ha is not None and ha.enabled,
@@ -1232,6 +1271,7 @@ def register_chat_routes(
             "voice_wake": settings.app_name if voice_allowed(profile) else "",
             "connectors": connectors.level(profile.id) >= 1,
             "servers": await server_allowed(profile),
+            **(await house_me(profile)),
             "models": settings.model_choices(),
             "default_model": settings.model,
             # Auto wählt zwischen diesen (Claude, dazu OpenAI, wenn eingeschaltet)
@@ -1252,6 +1292,7 @@ def register_chat_routes(
             "sharing_public": settings.sharing == "public" and bool(settings.public_base_url),
             "research": research_state(profile) if settings.research_enabled and settings.web_level(profile) == "on" else None,
             "overview": overview_allowed(profile),
+            "overview_notice": admin and overview_allowed(profile),  # Hinweis oben zum Einlesen: nur Administratoren
             "setup": channel == "ingress",
             "setup_open": setup_check.banner(settings) if channel == "ingress" else None,
             "welcome": welcome.state(profile.id),
@@ -1545,6 +1586,22 @@ def register_chat_routes(
         }
 
     register_server_routes(app, settings, server_hub, server_profile, write_guard)
+    async def house_advise(profile: Profile, system: str, prompt: str) -> str:
+        """Eine Einschätzung des Update-Beraters: mit dem Modell der Person, auf ihr Kontingent, ohne Werkzeuge."""
+        advise = getattr(backend, "advise", None)
+        if advise is None:
+            raise BackendError(tr("Die KI ist gerade nicht verfügbar."))
+        model = concrete_model(user_default_model(profile.id))
+        if provider_of(model) != "openai" and any(i["status"] == "rejected" for i in limits.current()):
+            raise BackendError(tr("Das Nutzungslimit deines Abos ist erreicht."))
+        usagelib.bind(store, profile.id)
+        async with asyncio.timeout(ADVICE_TIMEOUT):
+            return await advise(system, prompt, model=model)
+
+    advisor = UpdateAdvisor(store, ha, settings.language) if house is not None and ha is not None else None
+    house_me = register_house_routes(
+        app, settings, house, current_profile, write_guard, house_level, ha_level, journal, advisor, house_advise,
+    )
 
     @app.get("/api/connectors")
     def connectors_list(profile: Profile = Depends(current_profile)) -> dict:
@@ -3655,6 +3712,8 @@ def register_chat_routes(
                 backup_dir=HA_BACKUP_DIR,
                 www_dir=HA_CONFIG_DIR / "www" if HA_CONFIG_DIR.is_dir() else None,
                 next_id=run.next_tool_id,
+                # Protokoll für „Haus“ → „Änderungen“; Inkognito-Chats werden ohne Verweis auf den Chat festgehalten
+                journal=functools.partial(journal.record, profile.id, profile.label, "" if incognito else chat_id) if journal else None,
             )
             specs += toolbox.specs()
         context = context_box = ContextToolbox(
@@ -4134,11 +4193,13 @@ def build_ingress_app(
     connectors: ConnectorService | None = None,
     github_accounts: GithubAccounts | None = None,
     voice: VoiceService | None = None,
+    house: HouseCheck | None = None,
 ) -> FastAPI:
     i18n.set_language(settings.language)
     registry = registry or Registry.from_settings(settings, store)
     ha = ha or HaApi("", HA_WEBSOCKET_URL)
     scanner = scanner or (OverviewScanner(store, ha) if ha.enabled else None)
+    house = house or (HouseCheck(store, ha, settings.language) if ha.enabled and settings.house_enabled else None)
     github_accounts = github_accounts or GithubAccounts(store, Vault(VAULT_PATH))
     branding = branding or Branding(BRANDING_DIR, settings, ha)
     busy = busy if busy is not None else {}
@@ -4195,7 +4256,7 @@ def build_ingress_app(
     register_chat_routes(
         app, settings, store, backend, busy, current_profile, write_guard,
         {"mode": "ingress", "can_logout": False},
-        health, ha, "ingress", scanner, scheduler, registry, public_peers, images, connectors, github_accounts, voice,
+        health, ha, "ingress", scanner, scheduler, registry, public_peers, images, connectors, github_accounts, voice, house,
     )
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -4224,6 +4285,7 @@ def build_public_app(
     connectors: ConnectorService | None = None,
     github_accounts: GithubAccounts | None = None,
     voice: VoiceService | None = None,
+    house: HouseCheck | None = None,
 ) -> FastAPI:
     """Domain-Zugang (Cloudflare Tunnel): eigene Anmeldeseite, Entra-Login (und optional Home Assistant), Sitzungs-Cookie.
 
@@ -4234,6 +4296,7 @@ def build_public_app(
     registry = registry or Registry.from_settings(settings, store)
     ha = ha or HaApi("", HA_WEBSOCKET_URL)
     scanner = scanner or (OverviewScanner(store, ha) if ha.enabled else None)
+    house = house or (HouseCheck(store, ha, settings.language) if ha.enabled and settings.house_enabled else None)
     github_accounts = github_accounts or GithubAccounts(store, Vault(VAULT_PATH))
     branding = branding or Branding(BRANDING_DIR, settings, ha)
     busy = busy if busy is not None else {}
@@ -4504,7 +4567,7 @@ def build_public_app(
     register_chat_routes(
         app, settings, store, backend, busy, current_profile, write_guard,
         {"mode": "domain", "can_logout": True},
-        health, ha, "public", scanner, scheduler, registry, public_peers, images, connectors, github_accounts, voice,
+        health, ha, "public", scanner, scheduler, registry, public_peers, images, connectors, github_accounts, voice, house,
     )
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
@@ -4618,6 +4681,24 @@ async def _scan_loop(scanner: OverviewScanner, settings: Settings) -> None:
         await asyncio.sleep(SCAN_CHECK_SECONDS)
 
 
+HOUSE_CHECK_SECONDS = 600
+HOUSE_START_DELAY = 120  # nach dem Start erst zur Ruhe kommen lassen
+
+
+async def _house_loop(house: HouseCheck, settings: Settings) -> None:
+    """Haus-Check alle ``house.check_hours`` Stunden (ohne KI, nur lesend)."""
+    await asyncio.sleep(HOUSE_START_DELAY)
+    while True:
+        try:
+            if house.due(settings.house_check_hours):
+                await house.run()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Haus-Check: automatischer Lauf fehlgeschlagen", exc_info=True)
+        await asyncio.sleep(HOUSE_CHECK_SECONDS)
+
+
 def hub_notifier(settings: Settings, ha: HaApi) -> Callable[[str, str], Awaitable[None]] | None:
     """Meldungen des Server-Hubs in die Glocke von Home Assistant (Server offline u. Ä.). Standard aus (``servers.ha_notifications``):
     Ausfälle fängt in der Regel eine Überwachung wie Zabbix ab; in der Server-Seite stehen sie weiterhin unter „Aktivität“."""
@@ -4689,11 +4770,12 @@ async def _serve(
     busy: dict = {}  # laufende Antworten, gilt für beide Zugänge zusammen (MAX_PARALLEL)
     ha = ha or HaApi("", HA_WEBSOCKET_URL)
     scanner = OverviewScanner(store, ha) if ha.enabled else None  # ein gemeinsamer Stand für beide Zugänge
+    house = HouseCheck(store, ha, settings.language) if ha.enabled and settings.house_enabled else None
     github_accounts = GithubAccounts(store, Vault(VAULT_PATH))
     connectors = make_connectors(settings, store, registry)
     scheduler = make_scheduler(settings, store, backend, registry, ha, busy, connectors, github_accounts)
     public_peers = PeerLog()  # Gegenstellen der Domain-Seite (für die Einrichtungsprüfung)
-    servers = [server(build_ingress_app(settings, store, backend, busy, health, branding, ha, registry, scanner, scheduler, public_peers, connectors=connectors, github_accounts=github_accounts), INGRESS_PORT)]
+    servers = [server(build_ingress_app(settings, store, backend, busy, health, branding, ha, registry, scanner, scheduler, public_peers, connectors=connectors, github_accounts=github_accounts, house=house), INGRESS_PORT)]
     if settings.public_enabled:
         entra = (
             EntraClient(
@@ -4711,7 +4793,7 @@ async def _serve(
             else None
         )
         servers.append(
-            server(build_public_app(settings, store, backend, entra, busy, health, branding, ha, registry, ha_login, scanner, scheduler, public_peers, connectors=connectors, github_accounts=github_accounts), PUBLIC_PORT)
+            server(build_public_app(settings, store, backend, entra, busy, health, branding, ha, registry, ha_login, scanner, scheduler, public_peers, connectors=connectors, github_accounts=github_accounts, house=house), PUBLIC_PORT)
         )
         log.info("Domain-Zugang aktiv: %s (Port %d)", settings.public_base_url, PUBLIC_PORT)
     snapshots = asyncio.create_task(_snapshot_loop(store))
@@ -4724,6 +4806,8 @@ async def _serve(
         tasks.append(asyncio.create_task(scheduler.loop()))
     if settings.servers_enabled:
         tasks.append(asyncio.create_task(_hub_loop(settings, store, ha)))
+    if house is not None:
+        tasks.append(asyncio.create_task(_house_loop(house, settings)))
     if ha.enabled:
         tasks.append(asyncio.create_task(_resolve_loop(registry, ha)))
     if scanner is not None and settings.memory_enabled:
