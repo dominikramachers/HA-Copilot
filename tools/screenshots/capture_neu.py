@@ -72,8 +72,8 @@ with sync_playwright() as p:
     link = pg.input_value(".share-url").replace("8097", "8099")  # die Demo hat die Oberfläche auf 8099 (die Domain-Seite 8097 zeigt nur öffentliche Links)
     cs = context(b, SAM); sam = cs.new_page(); sam.goto(link); sam.wait_for_selector(".share-thread .msg"); sam.wait_for_timeout(500)
     sam.keyboard.press("Escape"); sam.wait_for_timeout(400); calm(sam)
-    sam.click("#nav-shared"); sam.wait_for_selector(".shared-item"); sam.wait_for_timeout(500)
-    sam.hover(".shared-item"); sam.wait_for_timeout(300)
+    sam.click("#nav-library"); sam.click(".clist-tab:has-text('Geteilt')"); sam.wait_for_selector(".clist-item"); sam.wait_for_timeout(500)
+    sam.hover(".clist-item"); sam.wait_for_timeout(300)
     sam.evaluate("document.getElementById('toast').hidden = true")
     sam.screenshot(path=f"{OUT}/geteilte-chats.png")  # „Geteilt“ der anderen Person, Mülleimer beim Darüberfahren
     cs.close()

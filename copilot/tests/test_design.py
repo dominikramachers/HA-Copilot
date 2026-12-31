@@ -159,7 +159,11 @@ def test_xlsx_header_and_banding():
     rows = '{"sheets":[{"name":"Z","rows":[["A","B"],[1,2],[3,4],[5,6],[7,8]]}]}'
     ws = openpyxl.load_workbook(io.BytesIO(outbox.render("z.xlsx", rows, "T", theme="wald")[0]))["Z"]
     assert ws["A1"].fill.fgColor.rgb.endswith(t.head)
-    assert ws["A3"].fill.fgColor.rgb.endswith(t.surface) and ws["A2"].fill.fill_type is None
+    [table] = ws.tables.values()  # die Streifen kommen vom Excel-Tabellenformat und bleiben auch nach dem Sortieren richtig
+    assert table.ref == "A1:B5" and table.tableStyleInfo.showRowStripes and ws["A3"].fill.fill_type is None
+    assert t.head in ws.parent.loaded_theme.decode()
+    ws = openpyxl.load_workbook(io.BytesIO(outbox.render("z.xlsx", rows, "T", theme="wald", target="numbers")[0]))["Z"]
+    assert ws["A3"].fill.fgColor.rgb.endswith(t.surface) and ws["A2"].fill.fill_type is None  # Numbers zeigt keine Tabellenformate
 
 
 def test_pdf_renders_with_every_theme():

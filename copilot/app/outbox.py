@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import charts, design, fileedit, pictures, preview
+from . import charts, design, sheetlayout, fileedit, pictures, preview
 from . import mdblocks as md
 from .i18n import tr
 from .db import Store
@@ -381,6 +381,96 @@ def _toc_field(doc, entries: list[tuple[int, str]], color: tuple[int, int, int])
     doc.add_paragraph().paragraph_format.space_after = Pt(4)
 
 
+_AMOUNT = re.compile(r"^[+\-−]?\s?(?:€|\$|£|EUR|CHF)?\s?\d[\d.,'\s]*\s?(?:€|%|‰|\$|£|EUR|CHF|kWh|MWh|Wh|kW|TB|GB|MB|km|cm|mm|m²|m³|kg|h|min|Std\.|Stk\.?|Stück|°C|x)?$")
+
+
+def _docx_table(doc, rows: list[list[list[md.Run]]], theme: design.Theme, width_cm: float, runs_in):
+    """Tabelle mit Spaltenbreiten nach Inhalt, rechtsbündigen Zahlen, wiederholter Kopfzeile und abgesetzter Summenzeile."""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm
+
+    texts = [[md.plain(cell).strip() for cell in row] for row in rows]
+    cols = len(rows[0])
+    table = doc.add_table(rows=len(rows), cols=cols)
+    table.style = "Table Grid"
+    _table_lines(table, TABLE_LINE)
+    margins = OxmlElement("w:tblCellMar")
+    for side, twips in (("top", 45), ("left", 100), ("bottom", 45), ("right", 100)):
+        margin = OxmlElement(f"w:{side}")
+        margin.set(qn("w:w"), str(twips))
+        margin.set(qn("w:type"), "dxa")
+        margins.append(margin)
+    table._tbl.tblPr.append(margins)
+
+    numeric = set()
+    for c in range(cols):
+        filled = [row[c] for row in texts[1:] if row[c] not in ("", "-", "–")]
+        if filled and all(_AMOUNT.match(value) for value in filled):
+            numeric.add(c)
+    first_total = len(rows)
+    while first_total > 2 and sheetlayout.is_total_label(texts[first_total - 1]):
+        first_total -= 1
+
+    # Breite je Spalte: nach dem längsten Inhalt, aber nie schmaler als das längste Wort
+    need = []
+    for c in range(cols):
+        longest = max(min(len(row[c]), 40) for row in texts)
+        word = max((len(w) for row in texts for w in row[c].split()), default=0)
+        need.append(max(longest, min(word, 30), 3) + 3)
+    total = width_cm if sum(need) * 0.22 >= width_cm * 0.6 else max(width_cm * 0.6, sum(need) * 0.22)
+    widths = [Cm(total * n / sum(need)) for n in need]
+    table.autofit = False
+    for c, width in enumerate(widths):
+        table.columns[c].width = width
+
+    for r, row in enumerate(rows):
+        props = table.rows[r]._tr.get_or_add_trPr()
+        split = OxmlElement("w:cantSplit")
+        props.append(split)
+        if r == 0:
+            props.append(OxmlElement("w:tblHeader"))  # Kopfzeile auf jeder Seite wiederholen
+        for c, runs in enumerate(row):
+            cell = table.cell(r, c)
+            cell.width = widths[c]
+            par = cell.paragraphs[0]
+            par.paragraph_format.space_after = 0
+            par.paragraph_format.space_before = 0
+            par.paragraph_format.line_spacing = 1.0
+            if c in numeric:
+                par.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            if r == 0:
+                _shade(cell, theme.head)
+                par.paragraph_format.keep_with_next = True
+                runs_in(par, runs, bold=True, color=(0xFF, 0xFF, 0xFF), size=10.5)
+            else:
+                summed = r >= first_total
+                if summed or r % 2 == 0:
+                    _shade(cell, theme.surface)
+                if summed and r == first_total:
+                    _cell_top_line(cell, theme.head)
+                runs_in(par, runs, bold=summed, size=10.5)
+    return table
+
+
+def _cell_top_line(cell, color: str) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    borders = OxmlElement("w:tcBorders")
+    line = OxmlElement("w:top")
+    for key, value in (("val", "single"), ("sz", "12"), ("space", "0"), ("color", color)):
+        line.set(qn(f"w:{key}"), value)
+    borders.append(line)
+    props = cell._tc.get_or_add_tcPr()
+    shading = props.find(qn("w:shd"))
+    if shading is not None:
+        shading.addprevious(borders)  # Reihenfolge nach Schema: tcBorders vor shd
+    else:
+        props.append(borders)
+
+
 def render_docx(content: str, title: str, author: str, theme: design.Theme = design.DEFAULT_THEME, images: ImageSource | None = None, pages: bool = False) -> bytes:
     """Word-Datei. ``pages=True``: für Apple Pages ausgelegt (Mac-Schriften statt Calibri, Menlo für Code; Pages ersetzt unbekannte Schriften)."""
     if pages:
@@ -521,22 +611,7 @@ def render_docx(content: str, title: str, author: str, theme: design.Theme = des
                 runs_in(par, runs)
             doc.paragraphs[-1].paragraph_format.space_after = Pt(8)
         elif kind == "table":
-            rows = block[1]
-            table = doc.add_table(rows=len(rows), cols=len(rows[0]))
-            table.style = "Table Grid"
-            _table_lines(table, TABLE_LINE)
-            for r, row in enumerate(rows):
-                for c, runs in enumerate(row):
-                    cell = table.cell(r, c)
-                    par = cell.paragraphs[0]
-                    par.paragraph_format.space_after = Pt(2)
-                    if r == 0:
-                        _shade(cell, theme.head)
-                        runs_in(par, runs, bold=True, color=(0xFF, 0xFF, 0xFF), size=10.5)
-                    else:
-                        if r % 2 == 0:
-                            _shade(cell, theme.surface)
-                        runs_in(par, runs, size=10.5)
+            _docx_table(doc, block[1], theme, 16.4, runs_in)
             doc.add_paragraph().paragraph_format.space_after = Pt(4)
         elif kind == "code":
             for line in (block[1] or " ").split("\n"):
@@ -571,7 +646,10 @@ _PLAIN_NUMBER = re.compile(r"^-?(0|[1-9]\d{0,14})([.,]\d{1,12})?$")
 _DE_NUMBER = re.compile(r"^-?\d{1,3}(\.\d{3})+,\d{1,12}$")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _EURO = re.compile(r"^(-?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|-?\d+(?:,\d{1,2})?)\s?(?:€|EUR)$")
-_PERCENT = re.compile(r"^(-?\d+(?:,\d+)?)\s?%$")
+_PERCENT = re.compile(r"^\+?(-?\d+(?:,\d+)?)\s?%$")
+_EURO_FIRST = re.compile(r"^(?:€|EUR)\s?(-?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|-?\d+(?:,\d{1,2})?)$")
+_FOREIGN = re.compile(r"^(-)?([$£])\s?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)$")
+_MEASURE = re.compile(r"^(-?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?)\s(kWh|MWh|Wh|kW|W|TB|GB|MB|km|cm|mm|m²|m³|m|kg|g|ml|l|h|min|Std\.|Stk\.|Stk|Stück|°C|CHF)$")
 EURO_FORMAT, PERCENT_FORMAT = '#,##0.00 "€"', "0.0%"
 NUMBER_FORMATS = {"euro": EURO_FORMAT, "währung": EURO_FORMAT, "prozent": PERCENT_FORMAT, "zahl": "#,##0.00", "dezimal": "#,##0.00",
                   "ganzzahl": "#,##0", "datum": "DD.MM.YYYY", "zeit": "HH:MM", "text": "@"}
@@ -590,15 +668,26 @@ def _cell_value(value: Any) -> tuple[Any, str | None]:
     if not text:
         return None, None
     if text.startswith("="):
+        text = sheetlayout.english_formula(text)
         return (text, None) if not _DANGEROUS_FORMULA.search(text) else ("'" + text, None)
-    money = _EURO.match(text)
+    money = _EURO.match(text) or _EURO_FIRST.match(text)
     if money:  # „12,50 €“ wird eine Zahl mit Euro-Format (rechnen und sortieren geht dann)
         return float(money.group(1).replace(".", "").replace(",", ".")), EURO_FORMAT
+    foreign = _FOREIGN.match(text)
+    if foreign:
+        sign, currency, amount = foreign.groups()
+        return float((sign or "") + amount.replace(",", "")), f'"{currency}"#,##0.00'
     share = _PERCENT.match(text)
     if share:
         return float(share.group(1).replace(",", ".")) / 100, PERCENT_FORMAT
+    measure = _MEASURE.match(text)
+    if measure:  # „12,5 kWh“ bleibt rechenbar, die Einheit steht im Zahlenformat
+        digits, unit = measure.groups()
+        number = float(digits.replace(".", "").replace(",", "."))
+        decimals = len(digits.partition(",")[2])
+        return (int(number) if not decimals else number), f'#,##0{"." + "0" * min(decimals, 3) if decimals else ""} "{unit}"'
     if _DE_NUMBER.match(text):
-        return float(text.replace(".", "").replace(",", ".")), None
+        return float(text.replace(".", "").replace(",", ".")), "#,##0.00"
     if _PLAIN_NUMBER.match(text):
         number = float(text.replace(",", "."))
         return (int(number) if number.is_integer() and "." not in text and "," not in text else number), None
@@ -618,85 +707,136 @@ def _cell_value(value: Any) -> tuple[Any, str | None]:
     return text, None
 
 
-def _sheets_from(content: str) -> list[tuple[str, list[list[Any]]]]:
+_FENCED = re.compile(r"^\s*(```|~~~)[ \t]*([\w-]*)[^\n]*\n(.*?)\n?\1\s*$", re.S)
+_TRAILING_COMMA = re.compile(r",(\s*[}\]])")
+_ROW_KEYS = ("rows", "data", "values", "table")
+_HEAD_KEYS = ("headers", "header", "columns")
+
+
+def _unfence(content: str, languages: tuple[str, ...] | None = None) -> str:
+    """Steckt der ganze Inhalt in einem Codeblock (```json … ```), zählt nur das Innere."""
+    m = _FENCED.match(content)
+    if not m or (languages is not None and m.group(2).lower() not in languages) or f"\n{m.group(1)}" in m.group(3):
+        return content
+    return m.group(3)
+
+
+def _json_of(content: str) -> Any:
+    """JSON-Inhalt oder ``None``, wenn es keiner ist (CSV, Markdown). Kaputtes JSON wird gemeldet statt als Text übernommen."""
     stripped = content.strip()
-    if stripped[:1] in "{[":
+    if stripped[:1] not in "{[" or not stripped:
+        return None
+    try:
+        return json.loads(stripped)
+    except ValueError as exc:
         try:
-            data = json.loads(stripped)
+            return json.loads(_TRAILING_COMMA.sub(r"\1", stripped))
         except ValueError:
-            data = None
-        if data is not None:
-            return _sheets_from_json(data)
-    blocks = md.parse(content)
-    tables = [(i, b) for i, b in enumerate(blocks) if b[0] == "table"]
-    if tables:
-        sheets = []
-        for n, (i, block) in enumerate(tables, 1):
-            name = md.plain(blocks[i - 1][2]) if i and blocks[i - 1][0] == "h" else f"Tabelle{n}"
-            sheets.append((name, [[md.plain(c) for c in row] for row in block[1]]))
+            pass
+        if not re.match(r'\{\s*"|\[\s*[\[{]', stripped):
+            return None
+        raise FileError(f"content ist kein gültiges JSON ({getattr(exc, 'msg', exc)}, Zeile {getattr(exc, 'lineno', '?')}, Spalte {getattr(exc, 'colno', '?')}). Schicke gültiges JSON.") from None
+
+
+def _sheets_from(content: str) -> list[tuple[str, list[list[Any]], dict]]:
+    """``(Blattname, Zeilen, Zusatzangaben)`` aus JSON, Markdown-Tabellen oder CSV."""
+    content = _unfence(content)
+    data = _json_of(content)
+    if data is not None:
+        return _sheets_from_json(data)
+    stripped = content.strip()
+    sheets = []
+    heading = ""
+    for block in md.parse(content):
+        if block[0] == "h":
+            heading = md.plain(block[2])
+        elif block[0] == "table":
+            sheets.append((heading or f"Tabelle{len(sheets) + 1}", [[md.plain(c) for c in row] for row in block[1]], {}))
+            heading = ""
+    if sheets:
         return sheets
     sample = stripped.split("\n", 1)[0]
     delimiter = max(";,\t|", key=sample.count) if any(d in sample for d in ";,\t|") else ";"
     rows = [row for row in csv.reader(io.StringIO(stripped), delimiter=delimiter)]
     if not rows:
         raise FileError("content ist leer.")
-    return [("Tabelle1", rows)]
+    return [("Tabelle1", rows, {})]
 
 
-def _sheets_from_json(data: Any) -> list[tuple[str, list[list[Any]]]]:
-    def rows_of(value: Any) -> list[list[Any]]:
-        if isinstance(value, list) and value and all(isinstance(r, dict) for r in value):
-            keys = list(dict.fromkeys(k for r in value for k in r))
-            return [keys] + [[r.get(k) for k in keys] for r in value]
-        if isinstance(value, list):
-            return [list(r) if isinstance(r, (list, tuple)) else [r] for r in value]
+def _rows_of(value: Any, head: Any = None) -> list[list[Any]]:
+    """Zeilen aus Listen oder Objekten; ``head`` (``headers``/``columns``) wird zur Kopfzeile."""
+    keys: list[str] = []
+    titles: list[str] = []
+    if isinstance(head, list):
+        for column in head:
+            if isinstance(column, dict):
+                title = next((column[k] for k in ("header", "title", "label", "name", "key") if column.get(k) is not None), "")
+                keys.append(str(column.get("key") or column.get("name") or title))
+            else:
+                title = column
+                keys.append(str(column))
+            titles.append(title)
+    if isinstance(value, list) and value and all(isinstance(r, dict) for r in value):
+        found = list(dict.fromkeys(k for r in value for k in r))
+        if keys and set(found) <= set(keys):
+            return [titles] + [[r.get(k) for k in keys] for r in value]
+        return [found] + [[r.get(k) for k in found] for r in value]
+    if not isinstance(value, list):
         raise FileError("rows muss eine Liste von Zeilen sein, jede Zeile eine Liste von Zellen.")
+    rows = [list(r) if isinstance(r, (list, tuple)) else [] if r is None else [r] for r in value]
+    if titles and (not rows or [str(c).strip().lower() for c in rows[0]] != [str(t).strip().lower() for t in titles]):
+        rows.insert(0, titles)
+    return rows
+
+
+def _sheets_from_json(data: Any) -> list[tuple[str, list[list[Any]], dict]]:
+    def sheet_of(sheet: dict, fallback: str) -> tuple[str, list[list[Any]], dict]:
+        rows = next((sheet[k] for k in _ROW_KEYS if k in sheet), [])
+        head = next((sheet[k] for k in _HEAD_KEYS if isinstance(sheet.get(k), list)), None)
+        return str(sheet.get("name") or fallback), _rows_of(rows, head), sheet
 
     if isinstance(data, dict) and isinstance(data.get("sheets"), list):
         out = []
         for n, sheet in enumerate(data["sheets"], 1):
             if not isinstance(sheet, dict):
                 raise FileError("Jedes Blatt in sheets ist ein Objekt mit name und rows.")
-            out.append((str(sheet.get("name") or f"Tabelle{n}"), rows_of(sheet.get("rows", sheet.get("data", [])))))
+            out.append(sheet_of(sheet, f"Tabelle{n}"))
         return out
-    if isinstance(data, dict) and ("rows" in data or "data" in data):
-        return [(str(data.get("name") or "Tabelle1"), rows_of(data.get("rows", data.get("data"))))]
+    if isinstance(data, dict) and any(k in data for k in _ROW_KEYS):
+        return [sheet_of(data, "Tabelle1")]
     if isinstance(data, dict) and data and all(isinstance(v, list) for v in data.values()):
-        return [(str(k), rows_of(v)) for k, v in data.items()]
-    return [("Tabelle1", rows_of(data))]
+        return [(str(k), _rows_of(v), {}) for k, v in data.items()]
+    return [("Tabelle1", _rows_of(data), {})]
 
 
-def _sheet_charts(content: str) -> list[list[dict]]:
-    """Diagrammangaben je Blatt (``"charts": [{"type", "title", "series"}]`` im Blatt-Objekt), parallel zu ``_sheets_from``."""
-    stripped = content.strip()
-    if stripped[:1] != "{":
-        return []
-    try:
-        data = json.loads(stripped)
-    except ValueError:
-        return []
-    sheets = data.get("sheets") if isinstance(data.get("sheets"), list) else [data] if ("rows" in data or "data" in data) else []
-    return [[c for c in (sheet.get("charts") or []) if isinstance(c, dict)] if isinstance(sheet, dict) and isinstance(sheet.get("charts") or [], list) else [] for sheet in sheets]
+def _put(ws, row: int, column: int, raw: Any) -> None:
+    """Einen Rohwert in eine neue Zelle setzen: Markdown weg, Zahl/Datum/Formel erkennen."""
+    from openpyxl.styles import Alignment
+    from openpyxl.styles.colors import Color
 
-
-def _sheet_extras(content: str) -> list[dict]:
-    """Zusatzangaben je Blatt (``formats``, ``totals``, ``rules``), parallel zu ``_sheets_from``; leer bei CSV und Markdown."""
-    stripped = content.strip()
-    if stripped[:1] != "{":
-        return []
-    try:
-        data = json.loads(stripped)
-    except ValueError:
-        return []
-    sheets = data.get("sheets") if isinstance(data.get("sheets"), list) else [data] if ("rows" in data or "data" in data) else []
-    return [sheet if isinstance(sheet, dict) else {} for sheet in sheets]
+    plain, bold, link = sheetlayout.strip_markdown(raw)
+    value, fmt = _cell_value(plain)
+    cell = ws.cell(row=row, column=column)
+    if isinstance(value, str) and value.startswith("'="):
+        cell.value = value[1:]
+        cell.data_type = "s"
+    else:
+        cell.value = value
+    if fmt:
+        cell.number_format = fmt
+    cell.alignment = Alignment(vertical="top", wrap_text=isinstance(value, str) and "\n" in value)
+    if bold:
+        sheetlayout.with_font(cell, b=True)
+    if link:
+        cell.hyperlink = link
+        sheetlayout.with_font(cell, color=Color("000563C1"), u="single")
 
 
 RULE_STYLES = {"good": ("C6EFCE", "006100"), "bad": ("FFC7CE", "9C0006"), "warn": ("FFEB9C", "7F4F00")}  # Excel-Standardtöne: gut, schlecht, Warnung
 RULE_OPERATORS = {"gt": "greaterThan", "lt": "lessThan", "gte": "greaterThanOrEqual", "lte": "lessThanOrEqual", "eq": "equal", "ne": "notEqual", "between": "between"}
 
 
-def _conditional_rules(ws, rules: Any, column_of, first: int, last: int, theme: design.Theme, sheet: str) -> None:
+def _conditional_rules(ws, rules: Any, locate, theme: design.Theme, sheet: str) -> None:
     """Bedingte Formatierung: ``[{"column", "type": gt|lt|gte|lte|eq|ne|between|databar|colorscale, "value", "value2", "style": good|bad|warn}]``."""
     from openpyxl.formatting.rule import CellIsRule, ColorScaleRule, DataBarRule
     from openpyxl.styles import Font, PatternFill
@@ -704,12 +844,13 @@ def _conditional_rules(ws, rules: Any, column_of, first: int, last: int, theme: 
 
     if not isinstance(rules, list):
         raise FileError(f"Blatt „{sheet}“: rules muss eine Liste sein.")
-    if last < first:
-        return
     for rule in rules[:12]:
         if not isinstance(rule, dict):
             raise FileError(f"Blatt „{sheet}“: Jede Regel in rules ist ein Objekt mit column und type.")
-        letter = get_column_letter(column_of(rule.get("column"), "rules"))
+        column, first, last = locate(rule.get("column"), "rules")
+        if last < first:
+            continue
+        letter = get_column_letter(column)
         area = f"{letter}{first}:{letter}{last}"
         kind = str(rule.get("type") or "").strip().lower()
         if kind == "databar":
@@ -738,25 +879,23 @@ def render_xlsx(content: str, title: str, author: str, theme: design.Theme = des
     """Excel-Datei. ``numbers=True``: für Apple Numbers ausgelegt (Mac-Schrift statt Calibri; Numbers ersetzt unbekannte Schriften)."""
     try:
         from openpyxl import Workbook
-        from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+        from openpyxl.styles import Alignment, Border, PatternFill, Side
         from openpyxl.utils import column_index_from_string, get_column_letter
         from openpyxl.worksheet.properties import PageSetupProperties
     except ImportError:
         raise _missing("Excel (.xlsx)") from None
 
     sheets = _sheets_from(content)
-    if not sheets or not any(rows for _, rows in sheets):
+    if not sheets or not any(rows for _, rows, _ in sheets):
         raise FileError("content enthält keine Zeilen.")
     wb = Workbook()
     wb.remove(wb.active)
     wb.properties.title = title
     wb.properties.creator = author
+    sheetlayout.theme_workbook(wb, theme)
     used: set[str] = set()
-    sheet_charts = _sheet_charts(content)
-    extras = _sheet_extras(content)
-    head_fill = PatternFill("solid", fgColor=theme.head)
     band_fill = PatternFill("solid", fgColor=theme.surface)
-    for index, (raw_name, rows) in enumerate(sheets, 1):
+    for index, (raw_name, rows, extra) in enumerate(sheets, 1):
         name = re.sub(r"[\[\]:*?/\\]", " ", raw_name).strip()[:31] or f"Tabelle{index}"
         base, n = name, 2
         while name.lower() in used:
@@ -764,98 +903,70 @@ def render_xlsx(content: str, title: str, author: str, theme: design.Theme = des
             n += 1
         used.add(name.lower())
         ws = wb.create_sheet(name)
-        widths: dict[int, int] = {}
-        extra = extras[index - 1] if index <= len(extras) else {}
-        kinds: dict[int, set[str]] = {}
         for r, row in enumerate(rows[:20000], 1):
             for c, raw in enumerate(row[:200], 1):
-                value, fmt = _cell_value(raw)
-                if r > 1 and value is not None:
-                    kinds.setdefault(c, set()).add("num" if (isinstance(value, (int, float)) and not isinstance(value, bool)) or (isinstance(value, str) and value.startswith("=")) else "other")
-                cell = ws.cell(row=r, column=c)
-                if isinstance(value, str) and value.startswith("'="):
-                    cell.value = value[1:]
-                    cell.data_type = "s"
-                else:
-                    cell.value = value
-                if fmt:
-                    cell.number_format = fmt
-                cell.alignment = Alignment(vertical="top", wrap_text=isinstance(value, str) and len(value) > 60)
-                if r == 1 and len(rows) > 1:
-                    cell.font = Font(bold=True, color="FFFFFF")
-                    cell.fill = head_fill
-                elif r % 2 == 1 and len(rows) > 2:  # Bänderung: jede zweite Datenzeile leicht getönt
-                    cell.fill = band_fill
-                length = len(str(value)) if value is not None and not (isinstance(value, str) and value.startswith("=")) else 8
-                if r <= 300:
-                    widths[c] = max(widths.get(c, 0), length)
-        for c, width in widths.items():
-            ws.column_dimensions[get_column_letter(c)].width = max(8, min(width + 2, 60))
-        last_row = min(len(rows), 20000)
-        ncols = min(max((len(r) for r in rows), default=0), 200)
-        header = ["" if v is None else str(v).strip() for v in (rows[0] if rows else [])]
-        numeric = {c for c in range(1, ncols + 1) if kinds.get(c) == {"num"}}
+                _put(ws, r, c, raw)
+        layout = sheetlayout.style(wb, ws, theme, stripes=numbers)
+        main = layout.main
+        ncols = max((b.right for b in layout.blocks), default=0)
 
-        def column_of(ref: Any, what: str) -> int:
+        def locate(ref: Any, what: str) -> tuple[int, int, int]:
+            """``(Spalte, erste Datenzeile, letzte Datenzeile)`` zu Kopfname oder Buchstabe."""
             text = str(ref if ref is not None else "").strip()
-            for i, h in enumerate(header, 1):
-                if h.lower() == text.lower() and text:
-                    return i
-            if re.fullmatch(r"[A-Za-z]{1,2}", text) and column_index_from_string(text.upper()) <= ncols:
-                return column_index_from_string(text.upper())
-            raise FileError(f"Blatt „{name}“: {what}: Spalte „{text}“ gibt es nicht (Kopfzeile: {', '.join(header)}).")
+            for block in layout.blocks:
+                if text and text.lower() in block.names:
+                    return block.names[text.lower()], block.first, block.last
+            if main and re.fullmatch(r"[A-Za-z]{1,2}", text) and column_index_from_string(text.upper()) <= ncols:
+                return column_index_from_string(text.upper()), main.first, main.last
+            known = [str(ws.cell(main.head, c).value) for c in range(main.left, main.right + 1)] if main and main.head else []
+            raise FileError(f"Blatt „{name}“: {what}: Spalte „{text}“ gibt es nicht (Kopfzeile: {', '.join(known)}).")
 
-        if numeric and len(rows) > 1:  # Zahlen rechtsbündig, auch in der Kopfzeile; Spalten breit genug für Euro, Prozent und Summe
-            for c in numeric:
-                ws.cell(row=1, column=c).alignment = Alignment(horizontal="right", vertical="top")
-                letter = get_column_letter(c)
-                ws.column_dimensions[letter].width = max(ws.column_dimensions[letter].width or 0, 15)
         formats = extra.get("formats")
         if formats:
             if not isinstance(formats, dict):
                 raise FileError(f"Blatt „{name}“: formats ist ein Objekt {{Spalte: Format}} mit euro, prozent, zahl, ganzzahl, datum oder einem Excel-Format.")
             for ref, spec in formats.items():
                 code = NUMBER_FORMATS.get(str(spec).strip().lower(), str(spec))
-                for r in range(2, last_row + 1):
-                    cell = ws.cell(row=r, column=column_of(ref, "formats"))
-                    if isinstance(cell.value, (int, float, datetime)) or (isinstance(cell.value, str) and cell.value.startswith("=")):
-                        cell.number_format = code
+                key = str(ref).strip().lower()
+                named = [(blk.names[key], blk.first, blk.end) for blk in layout.blocks if key in blk.names]  # gleiche Spalte in jeder Tabelle
+                column, first, last = locate(ref, "formats")
+                for column, first, last in named or [(column, first, main.end)]:
+                    for r in range(first, last + 1):
+                        cell = ws.cell(row=r, column=column)
+                        if isinstance(cell.value, (int, float, datetime)) or (isinstance(cell.value, str) and cell.value.startswith("=")):
+                            cell.number_format = code
         totals = extra.get("totals")
-        if totals and len(rows) > 1:
-            wanted = sorted(numeric) if totals is True else [column_of(ref, "totals") for ref in (totals if isinstance(totals, list) else [totals])]
+        if totals and main and main.head and main.end == main.last:  # eigene Summenzeilen der KI gehen vor
+            wanted = sorted(main.numeric) if totals is True else [locate(ref, "totals")[0] for ref in (totals if isinstance(totals, list) else [totals])]
+            total_row = main.last + 1
             if wanted:
-                total_row = last_row + 1
                 line = Border(top=Side(style="medium", color=theme.head))
-                for c in range(1, ncols + 1):
+                for c in range(main.left, ncols + 1):
                     cell = ws.cell(row=total_row, column=c)
-                    cell.font = Font(bold=True)
+                    sheetlayout.with_font(cell, b=True)
                     cell.border = line
                     cell.fill = band_fill
                     if c in wanted:
                         letter = get_column_letter(c)
-                        cell.value = f"=SUM({letter}2:{letter}{last_row})"
-                        cell.number_format = ws.cell(row=last_row, column=c).number_format
+                        cell.value = f"=SUM({letter}{main.first}:{letter}{main.last})"
+                        cell.number_format = ws.cell(row=main.last, column=c).number_format
                         cell.alignment = Alignment(horizontal="right")
-                if 1 not in wanted:
-                    ws.cell(row=total_row, column=1).value = str(extra.get("totals_label") or "Summe")
+                if main.left not in wanted:
+                    ws.cell(row=total_row, column=main.left).value = str(extra.get("totals_label") or "Summe")
         if extra.get("rules"):
-            _conditional_rules(ws, extra["rules"], column_of, 2, last_row, theme, name)
+            _conditional_rules(ws, extra["rules"], locate, theme, name)
         ws.page_setup.orientation = "landscape" if ncols > 6 else "portrait"  # Druck: A4, auf Seitenbreite, Kopfzeile auf jeder Seite
         ws.page_setup.paperSize = 9
         ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
         ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
-        if len(rows) > 1:
-            ws.print_title_rows = "1:1"
         ws.oddFooter.left.text = "&A"
         ws.oddFooter.right.text = "Seite &P von &N"
-        for spec in (sheet_charts[index - 1] if index <= len(sheet_charts) else [])[:4]:
-            problem = charts.add_xlsx_chart(ws, spec, min(len(rows), 20000), max((len(r) for r in rows), default=0))
+        charted = extra.get("charts")
+        for n, spec in enumerate([c for c in charted if isinstance(c, dict)][:4] if isinstance(charted, list) else []):
+            head = (main.head if main else None) or 1
+            problem = charts.add_xlsx_chart(ws, spec, main.last if main else 0, main.right if main else 0, head=head, first=main.left if main else 1, offset=n)
             if problem:
                 raise FileError(f"Blatt „{name}“: {problem}")
-        if len(rows) > 1:
-            ws.freeze_panes = "A2"
-            if len(rows) > 2 and widths:
-                ws.auto_filter.ref = f"A1:{get_column_letter(max(widths))}{min(len(rows), 20000)}"
     if numbers:
         from copy import copy
 
@@ -2140,7 +2251,8 @@ FILE_TOOL_TEXT = (
     "{\"type\":\"column|bar|line|pie\",\"title\":\"…\",\"labels\":[…],\"series\":[{\"name\":\"…\",\"values\":[…]}]} und ein Inhaltsverzeichnis (Agenda-Folie) als eigene Zeile [TOC]; Links [Text](Adresse) werden anklickbar. "
     "Weitere Zeilen, die der Gestaltungsleitfaden erklärt: +++ (zwei Spalten) und {vollbild} hinter einem Bild in .pptx, [DECKBLATT], [SEITENUMBRUCH], [KOPFZEILE: …], [FUSSZEILE: …] in .docx und .pdf. "
     "Excel (.xlsx): content ist JSON {\"sheets\":[{\"name\":\"…\",\"rows\":[[Kopf1,Kopf2],[1,2]]}]} "
-    "(erste Zeile = Kopfzeile; Formeln als Text mit =, englische Funktionsnamen, Komma als Trenner, z. B. \"=SUM(B2:B10)\"; Diagramm je Blatt mit \"charts\":[{\"type\":\"column\",\"title\":\"…\"}], außerdem formats, totals und rules je Blatt) oder CSV. "
+    "(erste Zeile = Kopfzeile, daraus wird eine echte Excel-Tabelle mit Filter; ein Titel darf als Zeile mit nur einer Zelle darüber stehen, weitere Tabellen folgen nach einer leeren Zeile; "
+    "Formeln als Text mit =, englische Funktionsnamen, Komma als Trenner, z. B. \"=SUM(B2:B10)\", Zeilennummern zählen Titel- und Leerzeilen mit; Diagramm je Blatt mit \"charts\":[{\"type\":\"column\",\"title\":\"…\"}], außerdem formats, totals und rules je Blatt) oder CSV. "
     "Alle anderen Endungen (.ps1, .sh, .py, .bat, .csv, .json, .yaml, .html, .md, .txt …): content ist der vollständige Dateitext. "
     "Gestaltung: Beim ersten neuen Word-, PDF-, PowerPoint- oder Excel-Dokument einer Antwort bekommst du die Gestaltungsregeln automatisch zurück, statt dass die Datei entsteht; "
     "plane danach und rufe file_create erneut auf. Mit theme wählst du ein Farbthema "

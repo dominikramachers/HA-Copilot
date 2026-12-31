@@ -358,9 +358,10 @@ def add_pptx_chart(slide, chart: Chart, theme: design.Theme, left, top, width, h
         plot.overlap = -5 if len(chart.series) > 1 else 0
 
 
-def add_xlsx_chart(ws, spec: dict, rows: int, cols: int) -> str | None:
+def add_xlsx_chart(ws, spec: dict, rows: int, cols: int, *, head: int = 1, first: int = 1, offset: int = 0) -> str | None:
     """Echtes Excel-Diagramm aus den Daten des Blattes. ``spec``: ``{"type", "title", "series"?: [Kopfnamen], "unit"?}``.
 
+    Die Tabelle beginnt mit der Kopfzeile ``head`` in Spalte ``first`` und reicht bis Zeile ``rows``, Spalte ``cols``.
     Rubrik = erste Spalte, Reihen = die genannten Spalten (Standard: alle übrigen mit Zahlen). Gibt eine Warnung zurück oder ``None``.
     """
     from openpyxl.chart import BarChart, LineChart, PieChart, Reference
@@ -369,9 +370,9 @@ def add_xlsx_chart(ws, spec: dict, rows: int, cols: int) -> str | None:
     kind = KINDS.get(str(spec.get("type") or "column").strip().lower())
     if not kind:
         return "Diagramm: type muss column, bar, line oder pie sein."
-    if rows < 2 or cols < 2:
+    if rows <= head or cols <= first:
         return "Diagramm: das Blatt braucht eine Kopfzeile, eine Rubrikenspalte und mindestens eine Wertespalte."
-    heads = {str(ws.cell(row=1, column=c).value): c for c in range(1, cols + 1)}
+    heads = {str(ws.cell(row=head, column=c).value): c for c in range(first, cols + 1)}
     wanted = spec.get("series")
     if isinstance(wanted, list) and wanted:
         missing = [str(w) for w in wanted if str(w) not in heads]
@@ -379,10 +380,10 @@ def add_xlsx_chart(ws, spec: dict, rows: int, cols: int) -> str | None:
             return f"Diagramm: Spalte(n) {', '.join(missing)} nicht in der Kopfzeile (vorhanden: {', '.join(heads)})."
         columns = [heads[str(w)] for w in wanted]
     else:
-        columns = [c for c in range(2, cols + 1) if isinstance(ws.cell(row=2, column=c).value, (int, float))]
+        columns = [c for c in range(first + 1, cols + 1) if isinstance(ws.cell(row=head + 1, column=c).value, (int, float))]
     if not columns:
         return "Diagramm: keine Spalte mit Zahlen gefunden."
-    last = min(rows, 200)
+    last = min(rows, head + 199)
     chart = {"column": BarChart, "bar": BarChart, "line": LineChart, "pie": PieChart}[kind]()
     if kind == "bar":
         chart.type = "bar"
@@ -390,8 +391,8 @@ def add_xlsx_chart(ws, spec: dict, rows: int, cols: int) -> str | None:
         chart.type = "col"
     chart.title = str(spec.get("title") or "") or None
     for c in columns[: 1 if kind == "pie" else MAX_SERIES]:
-        chart.add_data(Reference(ws, min_col=c, min_row=1, max_row=last), titles_from_data=True)
-    chart.set_categories(Reference(ws, min_col=1, min_row=2, max_row=last))
+        chart.add_data(Reference(ws, min_col=c, min_row=head, max_row=last), titles_from_data=True)
+    chart.set_categories(Reference(ws, min_col=first, min_row=head + 1, max_row=last))
     chart.width, chart.height = 18, 9.5
-    ws.add_chart(chart, f"{get_column_letter(cols + 2)}2")
+    ws.add_chart(chart, f"{get_column_letter(max(cols, ws.max_column) + 2)}{head + 1 + offset * 20}")
     return None

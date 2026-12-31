@@ -52,10 +52,12 @@ _PAGEBREAK = re.compile(r"^\s*\[{1,2}\s*(seitenumbruch|seitenwechsel|page ?break
 _RUNNING = re.compile(r"^\s*\[{1,2}\s*(?P<kind>kopfzeile|header|fu(?:ß|ss)zeile|footer)\s*:\s*(?P<text>.+?)\s*\]{1,2}\s*$", re.I)
 _TOC = re.compile(r"^\s*\[{1,2}\s*(toc|inhaltsverzeichnis|table of contents)\s*\]{1,2}\s*$", re.I)
 _QUOTE = re.compile(r"^\s{0,3}>\s?(.*)$")
-_TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+_TABLE_SEP = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+_PIPE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_BREAK = re.compile(r"<br\s*/?>", re.I)
 _INLINE = re.compile(
     r"(\*\*\*(?P<bi>.+?)\*\*\*)|(\*\*(?P<b>.+?)\*\*)|(__(?P<b2>.+?)__)|(`(?P<c>[^`]+)`)|"
-    r"(\[(?P<lt>[^\]]+)\]\((?P<lu>[^)\s]+)\))|(?P<bare>https?://[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'\"])|(\*(?P<i>[^*\s][^*]*?)\*)|(?<![A-Za-z0-9_])_(?P<i2>[^_\s][^_]*?)_(?![A-Za-z0-9_])"
+    r"(\[(?P<lt>[^\]]+)\]\((?P<lu>[^)\s]+)\))|(?P<bare>https?://[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'\"])|((?<![\w*)=])\*(?P<i>[^*\s](?:[^*]*?[^*\s])?)\*(?![\w*(]))|(?<![A-Za-z0-9_])_(?P<i2>[^_\s][^_]*?)_(?![A-Za-z0-9_])"
 )
 
 
@@ -95,11 +97,29 @@ def _cells(line: str) -> list[str]:
         line = line[1:]
     if line.endswith("|") and not line.endswith("\\|"):
         line = line[:-1]
-    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line)]
+    return [_BREAK.sub("\n", c.strip().replace("\\|", "|")) for c in re.split(r"(?<!\\)\|", line)]
+
+
+def _starts_table(lines: list[str], i: int) -> int:
+    """Beginnt bei Zeile ``i`` eine Tabelle? Dann die Zahl der zu überspringenden Zeilen bis zu den Daten (0 = keine Tabelle).
+
+    Mit Trennzeile (``|---|``) wie üblich; ohne sie gelten mindestens zwei Zeilen ``| a | b |`` mit gleich vielen Zellen.
+    """
+    line = lines[i]
+    if "|" not in line or i + 1 >= len(lines):
+        return 0
+    after = lines[i + 1]
+    if _TABLE_SEP.match(after) and "-" in after and ("|" in after or after.count("-") > 1):
+        return 2
+    if _PIPE_ROW.match(line) and _PIPE_ROW.match(after) and len(_cells(line)) == len(_cells(after)) > 1:
+        return 1
+    return 0
 
 
 def parse(text: str) -> list[Block]:
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n").split("\n")
+    if len(lines) > 2 and lines[0].strip().lower() in ("```markdown", "```md") and lines[-1].strip() == "```":
+        lines = lines[1:-1]  # das ganze Dokument steckt in einem Markdown-Block
     blocks: list[Block] = []
     para: list[str] = []
     i = 0
@@ -173,10 +193,11 @@ def parse(text: str) -> list[Block]:
             blocks.append(("hr",))
             i += 1
             continue
-        if "|" in line and i + 1 < len(lines) and _TABLE_SEP.match(lines[i + 1]) and "-" in lines[i + 1]:
+        skip = _starts_table(lines, i)
+        if skip:
             flush()
             rows = [[inline(c) for c in _cells(line)]]
-            i += 2
+            i += skip
             while i < len(lines) and "|" in lines[i] and lines[i].strip():
                 rows.append([inline(c) for c in _cells(lines[i])])
                 i += 1

@@ -27,7 +27,7 @@ Ein Überblick über alles, was HA Copilot kann, mit den Einstellungen, die dazu
 ![Inkognito-Chat](screenshots/inkognito.png)
 
 - **Kopfzeile wie in Claude:** Über dem Chat steht **Projekt / Chatname ▾**: Klick auf den Namen = umbenennen, Pfeil = Chat-Menü, rechts der Knopf **Teilen**.
-- **Chats teilen:** Im Fenster **Chat teilen** wählst du unter **Wer hat Zugriff**: einen Link nur für Personen dieser Instanz (wer ihn öffnet, findet den Chat unter **Geteilt**, du siehst unter **Geöffnet von**, wer das war) oder einen Link für jede Person (ohne Anmeldung, nur lesen; `chat.sharing: public`). Das Zwischenablage-Symbol im Linkfeld kopiert ihn, die Gültigkeit (7 Tage, 30 Tage, unbegrenzt) stellst du direkt im Fenster ein, der rote Knopf **Teilen beenden** unten nimmt alles zurück (mit Rückfrage). Geteilte Chats tragen in der Liste ein kleines Symbol; **Geteilt** steht immer in der Seitenleiste (mit mir und von mir, mit rotem Mülleimer zum Entfernen). Geteilt wird ein Schnappschuss ohne Anhänge und Protokoll.
+- **Chats teilen:** Im Fenster **Chat teilen** wählst du unter **Wer hat Zugriff**: einen Link nur für Personen dieser Instanz (wer ihn öffnet, findet den Chat in der **Bibliothek** unter **Geteilt**, du siehst unter **Geöffnet von**, wer das war) oder einen Link für jede Person (ohne Anmeldung, nur lesen; `chat.sharing: public`). Das Zwischenablage-Symbol im Linkfeld kopiert ihn, die Gültigkeit (7 Tage, 30 Tage, unbegrenzt) stellst du direkt im Fenster ein, der rote Knopf **Teilen beenden** unten nimmt alles zurück (mit Rückfrage). Geteilte Chats tragen in der Liste ein kleines Symbol; Der Reiter **Geteilt** der Bibliothek zeigt, was mit dir und was von dir geteilt ist. Geteilt wird ein Schnappschuss ohne Anhänge und Protokoll.
 - **Deep Research** (optional, Standard aus): Im Menü unter dem Eingabefeld lässt sich für die nächste Nachricht eine **Tiefenrecherche** einschalten: Die KI plant, sucht in mehreren Runden im Web, gleicht die Funde ab und schreibt einen Bericht mit geprüfter Quellenliste. Vorher fragt der Chat nach, weil ein Lauf mehrere Minuten dauert und viel Kontingent braucht (`chat.research_enabled`, `chat.research_daily_limit`).
 | Teilen-Fenster | Öffentliche Seite | „Geteilt“ einer anderen Person |
 |---|---|---|
@@ -78,7 +78,7 @@ Mehr: [Inkognito-Chat](../copilot/DOCS.md#inkognito-chat-ab-0560), [Chats teilen
 - **Hinweise über dem Eingabefeld:** Nutzungslimit und Rückfragen der KI (z. B. vor einer Änderung in Home Assistant) erscheinen als Streifen direkt über dem Eingabefeld, wie in Claude selbst, jeweils als eigene schmale Box (nicht am Eingabefeld angebaut). Bei Nachrichten mit Dateianhang fragt die KI in Home Assistant nach, die Karte bietet aber **In diesem Chat immer zulassen** an (ab 0.69.4); Schlösser, Alarm und alles nach Webseiten oder fremden Inhalten fragen weiter immer.
 - Anpinnen, umbenennen, in ein Projekt verschieben, als Markdown exportieren, archivieren, löschen: alles im Menü (⋯) jeder Zeile. Beim Verschieben in ein anderes Projekt fragt das Chat (ab 0.69.4), ob die Notizen und Gedächtniseinträge, die die KI in diesem Chat angelegt hat, mitkommen sollen (verschieben, kopieren oder dalassen).
 - **Projektansicht** (ab 0.60.0): Ein Klick auf ein Projekt in der Seitenleiste öffnet eine eigene Seite, wie bei Claude: oben das normale Eingabefeld „Neuer Chat in …“ (mit Anhängen, Sprache und Modellwahl), darunter die Chats des Projekts, unter dem Namen eine kurze **Beschreibung** (anklicken zum Ändern), rechts **Anweisungen**, **Kontext** und **Gedächtnis**. Anhängen, Modell und Senden liegen im Eingabefeld selbst. Beim Erstellen eines Projekts kannst du Beschreibung und, wenn du möchtest, gleich Dateien als **Kontext** mitgeben. Ein weiterer Klick auf das Projekt klappt es in der Seitenleiste zu und wieder auf.
-- **Alle Chats** (Eintrag unter der Chatliste, öffnet eine eigene Seite): die ganze Liste über die ganze Breite, kompakt mit Titel links und Datum rechts, mit Reitern Aktiv, Geteilt und Archiviert, Suche und Mehrfachauswahl; das Menü (⋯) erscheint beim Darüberfahren. Archivierte Chats verschwinden aus der Seitenleiste und stehen unter „Alle Chats“ und in der Projektansicht; neues Schreiben holt sie zurück.
+- **Bibliothek** (Seitenleiste, Taste G): Chats, Geteiltes, Artefakte und geplante Aufgaben als Reiter auf einer Seite, mit Suche, Filtern, Mehrfachauswahl und „Neu“. „Alle Chats“ unter der Chatliste führt dorthin. Archivierte Chats verschwinden aus der Seitenleiste und stehen in der Bibliothek (Filter „Archivierte“) und in der Projektansicht; neues Schreiben holt sie zurück.
 
 ![Chat-Menü](screenshots/menue.png)
 
@@ -238,6 +238,8 @@ Mehr: [Web, Modell und Nutzungslimit](../copilot/DOCS.md#web-modell-und-nutzungs
 
 Auf Wunsch legt die KI **Word, Excel, PowerPoint, PDF** und Skripte (PowerShell, Shell, Python …) an. Unter der Antwort erscheint eine Karte mit Download. Die Dateien bleiben 14 Tage (Bilder 30 Tage, einstellbar mit `images.keep_days`) und gehören nur dir. Abschalten mit `chat.files_enabled: false`.
 
+Excel-Dateien bekommen **echte Excel-Tabellen** mit Filtern in der Themenfarbe, auch mit Titel darüber oder mehreren Tabellen je Blatt; deutsche Formeln funktionieren. Word-Tabellen haben passende Spaltenbreiten, rechtsbündige Zahlen und eine abgesetzte Summenzeile.
+
 ![Dateifenster mit Vorschau einer Excel-Tabelle](screenshots/dateifenster-tabelle.png)
 
 
@@ -265,7 +267,7 @@ Mehr: [API-Konto und Schlüssel anlegen](bilder-konten.md), [Bilder (Einrichtung
 
 ![Geplante Aufgaben](screenshots/geplant.png)
 
-Unter **Geplant** (oder direkt im Chat: „prüf das heute Abend“, mit Bestätigung) legst du Aufgaben an, die die KI zu festen Zeiten erledigt (täglich, Montag bis Freitag, wöchentlich, monatlich, einmalig), zum Beispiel einen Morgenüberblick über das Haus. Sie dürfen **nur lesen**: Home Assistant, GitHub und Gedächtnis werden nie verändert. Das Ergebnis steht als ungelesener Chat in der Liste und optional als Meldung in Home Assistant oder aufs Handy (`notify_service` beim Benutzer).
+In der **Bibliothek** unter **Geplante Aufgaben** (oder direkt im Chat: „prüf das heute Abend“, mit Bestätigung) legst du Aufgaben an, die die KI zu festen Zeiten erledigt (täglich, Montag bis Freitag, wöchentlich, monatlich, einmalig), zum Beispiel einen Morgenüberblick über das Haus. Sie dürfen **nur lesen**: Home Assistant, GitHub und Gedächtnis werden nie verändert. Das Ergebnis steht als ungelesener Chat in der Liste und optional als Meldung in Home Assistant oder aufs Handy (`notify_service` beim Benutzer).
 
 Bleibt eine Antwort ungelesen oder wartet eine Rückfrage der KI (Auswahlfrage oder Zulassen/Ablehnen), weil der Chat auf keinem Gerät offen ist, bekommt die Person eine Handy-Benachrichtigung, mit dem Logo aus Enhanced Notify, falls dort eines eingestellt ist (siehe „Benachrichtigung aufs Handy“ in der DOCS). `chat.schedules_enabled: false` schaltet die Seite ab.
 

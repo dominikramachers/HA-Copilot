@@ -292,7 +292,8 @@ def xlsx_to_text(data: bytes, limit: int) -> str:
                 elif v is not None and v.text is not None:
                     value = v.text if kind in ("str", "e") else _number(v.text, int(c.get("s", "-1") or -1) in date_styles)
                 else:
-                    value = ""
+                    formula = c.find(S + "f")  # Formel ohne gespeicherten Wert (noch nie in Excel geöffnet)
+                    value = "=" + formula.text if formula is not None and formula.text else ""
                 value = " ".join(value.split())
                 if value:
                     cells[col] = value

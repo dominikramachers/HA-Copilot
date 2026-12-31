@@ -3215,7 +3215,7 @@ def register_chat_routes(
         }
 
     class ChatSchedules:
-        """Geplante Aufgaben aus dem Chat heraus (Werkzeug schedule_create), mit denselben Prüfungen wie die Seite „Geplant“."""
+        """Geplante Aufgaben aus dem Chat heraus (Werkzeug schedule_create), mit denselben Prüfungen wie in der Bibliothek."""
 
         def __init__(self, profile: Profile, model: str) -> None:
             self.profile, self.model = profile, model
@@ -3250,7 +3250,7 @@ def register_chat_routes(
                 row = store.schedule_create(self.profile.id, fields, sched.next_timestamp(freq, at, days))
                 if row is None:
                     raise ToolError(tr("Du hast schon 20 geplante Aufgaben. Lösche eine, bevor du eine neue anlegst."))
-                return f"Angelegt: „{fields['name']}“, {when}. Die Person findet die Aufgabe unter „Geplant“."
+                return f"Angelegt: „{fields['name']}“, {when}. Die Person findet die Aufgabe in der Bibliothek unter „Geplante Aufgaben“."
 
             return tr("Geplante Aufgabe: {name} ({when})", name=fields["name"], when=when)[:140], preview, create
 

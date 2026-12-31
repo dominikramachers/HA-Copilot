@@ -10,6 +10,7 @@ const SIDE_CHATS = 15; // so viele neueste Chats stehen in der Seitenleiste; all
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ICONS = {
+  library: ["M4 4h4v16H4zM10 4h4v16h-4z", "M15.8 5.2l3.7-1 3.9 14.6-3.7 1z"],
   server: ["M4 5h16v6H4zM4 13h16v6H4z", "M8 8h.01M8 16h.01"],
   sliders: ["M4 7h9M17 7h3M4 17h3M11 17h9", "M15 5v4M9 15v4"],
   lock: ["M7 11V8a5 5 0 0 1 10 0v3", "M6 11h12v9H6z"],
@@ -900,7 +901,7 @@ function renderChats(root) {
   if (state.chats.length) {
     const more = node("button", "show-all", tr("Alle Chats"));
     more.type = "button";
-    more.addEventListener("click", () => { openAllChats().catch(() => {}); });
+    more.addEventListener("click", () => { openLibrary("chats").catch(() => {}); });
     body.append(more);
   }
   root.append(body);
@@ -930,15 +931,8 @@ async function loadAll() {
   renderSide();
   syncBadge();
   syncCrumbs();
-  syncSharedNav();
-  if (state.view === "allchats") allChatsDraw?.();
+  if (state.view === "library") libraryDraw?.();
   if (state.view === "project") projectDraw?.();
-}
-
-// „Geteilt“ steht in der Seitenleiste immer, solange das Teilen erlaubt ist (leer zeigt die Seite einen Hinweis).
-function syncSharedNav() {
-  const button = $("nav-shared");
-  if (button) button.hidden = !canShare();
 }
 
 // Ein Zeichen vor dem Namen im Tab-Titel, auch wenn der Tab im Hintergrund liegt: Gelb = eine Rückfrage wartet, Punkt = ungelesen.
@@ -1000,7 +994,7 @@ async function setUnread(chat, unread) {
 async function refreshWhenSeen() {
   if (document.hidden || state.streaming || sheetDone || pop || !state.me) return;
   refreshLimits().catch(() => {});
-  if (state.view === "schedules") loadSchedules().catch(() => {});
+  if (onSchedules()) loadSchedules().catch(() => {});
   try { await loadAll(); } catch { return; }
   const active = state.chats.find((c) => c.id === state.activeId);
   if (!active) return;
@@ -1135,7 +1129,7 @@ async function pollRunning() {
   if (document.hidden) watchTab(); // auch bei offenem Menü oder Fenster: ändert nur den Titel
   else { tabWatch.busy = null; tabWatch.at = 0; }
   if (polling || sheetDone || pop) return;
-  if (state.view === "schedules" && state.schedules.some((t) => t.running)) loadSchedules().catch(() => {});
+  if (onSchedules() && state.schedules.some((t) => t.running)) loadSchedules().catch(() => {});
   if (document.hidden) return;
   polling = true;
   try {
@@ -1221,33 +1215,42 @@ async function archiveChats(chats, archived) {
     try { await patchChat(chat, { archived }); } catch { failed += 1; }
   }
   await loadAll();
-  allChatsDraw?.();
+  libraryDraw?.();
   if (failed) toast(tr("Das hat nicht bei allen Chats geklappt."));
   else if (chats.length === 1) toast(archived ? tr("Chat archiviert.") : tr("Chat aus dem Archiv geholt."));
   else toast(archived ? tr("{0} Chats archiviert.", chats.length) : tr("{0} Chats aus dem Archiv geholt.", chats.length));
   return failed === 0;
 }
 
-// „Alle Chats“: eine eigene Seite mit Reitern Aktiv / Geteilt / Archiviert, Suche und Mehrfachauswahl.
-const allChats = { tab: "active", query: "", selecting: false, chosen: new Set(), armed: false, hits: new Map(), incoming: null, seq: 0, timer: 0 };
-let allChatsDraw = null;
+// „Bibliothek“ (wie in Claude): Chats, Geteiltes, Artefakte und geplante Aufgaben auf einer Seite mit Reitern, Suche und Filtern.
+const library = { tab: "chats", filter: "active", sharedType: "", kind: "", project: "", query: "", selecting: false, chosen: new Set(), armed: false, hits: new Map(), seq: 0, drawn: 0, timer: 0 };
+let libraryDraw = null;
+const onSchedules = () => state.view === "library" && library.tab === "schedules";
 
-async function openAllChats(tab = "active") {
+function libraryTabs() {
+  const tabs = [["chats", tr("Chats")]];
+  if (canShare()) tabs.push(["shared", tr("Geteilt")]);
+  tabs.push(["artifacts", tr("Artefakte")]);
+  if (state.me?.schedules) tabs.push(["schedules", tr("Geplante Aufgaben")]);
+  return tabs;
+}
+
+async function openLibrary(tab = library.tab, filter = "active") {
   if (!state.me) return;
-  setView("allchats");
-  rememberDetail(tab);
+  if (!libraryTabs().some(([id]) => id === tab)) tab = "chats";
+  setView("library");
   detachRun();
   releaseRecent();
   state.activeId = null;
   rememberActive();
   state.newProject = null;
   state.heldUnread = null;
-  Object.assign(allChats, { tab, query: "", selecting: false, chosen: new Set(), armed: false, hits: new Map(), incoming: null });
+  Object.assign(library, { tab, filter, query: "", selecting: false, chosen: new Set(), armed: false, hits: new Map() });
   renderSide();
   closeMenu();
-  setTitle(tr("Alle Chats"));
-  buildAllChats();
-  $("allchats").scrollTop = 0;
+  setTitle(tr("Bibliothek"));
+  buildLibrary();
+  $("library").scrollTop = 0;
 }
 
 // Kurz wie bei Claude: „Vor 18 Stunden“, „Vorgestern“, „5. Okt.“
@@ -1266,9 +1269,29 @@ function listWhen(iso, now = new Date()) {
   try { return then.toLocaleDateString(kiLocale, opts); } catch { return ""; }
 }
 
-// Eine Zeile der kompakten Chatliste (Alle Chats, Projekt): Titel links, Datum rechts, beim Darüberfahren „…“ mit dem Menü des Chats.
-function chatListItem(chat, { selecting = false, chosen = false, project = "", snippet = "", onOpen } = {}) {
-  const item = node("div", "clist-item" + (chosen ? " chosen" : "") + (chat.archived ? " archived" : ""));
+// „Aktualisiert vor 5 Min.“: mitten im Satz klein (ein Datum wie „5. Okt.“ bleibt, wie es ist).
+function updatedText(iso) {
+  const when = listWhen(iso);
+  const recent = Date.now() - new Date(iso).getTime() < 7 * 86400000;
+  return tr("Aktualisiert {0}", recent ? when.charAt(0).toLowerCase() + when.slice(1) : when);
+}
+
+// Zweite Zeile eines Eintrags: Angaben mit Punkt dazwischen, das Projekt mit Ordnerzeichen.
+function listMeta(parts, project = "") {
+  const meta = node("span", "clist-meta");
+  meta.append(node("span", "", parts.filter(Boolean).join(" · ")));
+  if (project) {
+    const where = node("span", "clist-where");
+    where.append(folderIcon(), node("span", "", project));
+    meta.append(where);
+  }
+  return meta;
+}
+
+// Eine Zeile der Chatliste (Bibliothek, Projekt), beim Darüberfahren „…“ mit dem Menü des Chats. ``stacked``: Titel oben, darunter
+// Stand und Projekt (Bibliothek); sonst einzeilig mit dem Datum rechts (Projektansicht).
+function chatListItem(chat, { selecting = false, chosen = false, project = "", snippet = "", stacked = false, onOpen } = {}) {
+  const item = node("div", "clist-item" + (stacked ? " stacked" : "") + (chosen ? " chosen" : "") + (chat.archived ? " archived" : ""));
   const open = node("button", "clist-open");
   open.type = "button";
   if (selecting) {
@@ -1297,106 +1320,132 @@ function chatListItem(chat, { selecting = false, chosen = false, project = "", s
   else if (chat.running) line.append(runningMark());
   else if (chat.unread) line.append(unreadDot());
   text.append(line);
+  if (stacked && chat.updated_at) text.append(listMeta([updatedText(chat.updated_at)], project));
   if (snippet) text.append(node("span", "clist-snippet", snippet));
   open.append(text);
-  if (project) open.append(node("span", "clist-project", project));
-  if (chat.updated_at) open.append(node("span", "clist-when", listWhen(chat.updated_at)));
+  if (!stacked && project) open.append(node("span", "clist-project", project));
+  if (!stacked && chat.updated_at) open.append(node("span", "clist-when", listWhen(chat.updated_at)));
   open.addEventListener("click", () => onOpen(chat));
   item.append(open);
   if (!selecting) item.append(actionButton(tr("Aktionen"), "more", "clist-more", (button) => chatMenu(chat, button)));
   return item;
 }
 
-function buildAllChats() {
-  const wrap = $("allchats-wrap");
-  wrap.replaceChildren();
-  const view = allChats;
+// Ein Eintrag für Geteiltes und Artefakte: Symbol, Titel, Angaben; ``onRemove`` blendet den Mülleimer ein.
+function libraryRow({ iconName, title, parts, project = "", mark = "", onOpen, onRemove = null }) {
+  const item = node("div", "clist-item stacked");
+  const open = node("button", "clist-open");
+  open.type = "button";
+  const tile = node("span", "clist-tile");
+  tile.append(icon(iconName));
+  const text = node("span", "clist-text");
+  const line = node("span", "clist-line");
+  line.append(node("span", "clist-title", title));
+  if (mark) {
+    const sign = icon(mark);
+    sign.classList.add("share-mark");
+    sign.setAttribute("role", "img");
+    sign.setAttribute("aria-label", tr("Geteilt"));
+    line.append(sign);
+  }
+  text.append(line, listMeta(parts, project));
+  open.append(tile, text);
+  open.addEventListener("click", onOpen);
+  item.append(open);
+  if (onRemove) item.append(actionButton(tr("Entfernen"), "trash", "clist-more clist-remove", onRemove));
+  return item;
+}
 
-  skillHead(wrap, tr("Alle Chats"), "");
+function emptyBox(iconName, text) {
+  const box = node("div", "shared-empty");
+  box.append(icon(iconName), node("p", "", text));
+  return box;
+}
+
+function librarySelect(label, options, value, onChange) {
+  const select = node("select", "field clist-filter");
+  select.setAttribute("aria-label", label);
+  for (const [id, text] of options) select.append(new Option(text, id));
+  select.value = value;
+  select.addEventListener("change", () => onChange(select.value));
+  return select;
+}
+
+function rememberLibrary() {
+  rememberDetail(library.tab === "chats" && library.filter === "archived" ? "archived" : library.tab);
+}
+
+function buildLibrary() {
+  const wrap = $("library-wrap");
+  wrap.replaceChildren();
+  const view = library;
+  rememberLibrary();
+
+  const search = node("input", "field clist-search-input");
+  search.type = "search";
+  search.autocomplete = "off";
+  const top = node("div", "lib-top");
+  top.append(node("h2", "", tr("Bibliothek")), search);
 
   const tabs = node("div", "clist-tabs");
   tabs.setAttribute("role", "tablist");
   const tabButtons = new Map();
-  for (const [id, label] of [["active", tr("Aktiv")], ["shared", tr("Geteilt")], ["archived", tr("Archiviert")]]) {
-    if (id === "shared" && !canShare()) continue;
+  for (const [id, label] of libraryTabs()) {
     const button = node("button", "clist-tab", label);
     button.type = "button";
     button.setAttribute("role", "tab");
     button.addEventListener("click", () => {
-      view.tab = id;
-      rememberDetail(id);
-      view.selecting = false;
-      view.chosen.clear();
-      view.armed = false;
+      if (view.tab === id) return;
+      Object.assign(view, { tab: id, query: "", selecting: false, chosen: new Set(), armed: false, hits: new Map() });
+      search.value = "";
+      list.replaceChildren();
+      rememberLibrary();
       draw();
-      if (id === "shared" && view.incoming === null) loadIncoming();
+      if (id === "schedules") loadSchedules().catch(() => {});
     });
     tabButtons.set(id, button);
     tabs.append(button);
   }
 
-  // Rechts: Suche (ein Symbol, das sich zum Feld öffnet), Auswählen, Neuer Chat
-  const search = node("input", "field clist-search-input");
-  search.type = "search";
-  search.placeholder = tr("Chats suchen");
-  search.setAttribute("aria-label", tr("Chats suchen"));
-  search.autocomplete = "off";
-  const searchBox = node("div", "clist-search");
-  const searchOpen = actionButton(tr("Chats suchen"), "search", "clist-iconbtn", () => { searchBox.classList.add("open"); search.focus(); });
-  searchBox.append(searchOpen, search);
+  // Rechts neben den Reitern: die Filter des Reiters, „Auswählen“ und „Neu“
+  const chatFilter = librarySelect(tr("Anzeigen"), [["active", tr("Aktive")], ["archived", tr("Archivierte")]], view.filter, (value) => {
+    Object.assign(view, { filter: value, selecting: false, chosen: new Set(), armed: false });
+    rememberLibrary();
+    draw();
+  });
+  const sharedType = librarySelect(tr("Typ"), [["", tr("Alle Typen")], ["chat", tr("Chats")], ["artifact", tr("Artefakte")]], view.sharedType, (value) => { view.sharedType = value; draw(); });
+  const kind = librarySelect(tr("Typ"), [["", tr("Alle Typen")], ["html", tr("Seiten")], ["svg", tr("Grafiken")], ["markdown", tr("Dokumente")], ["mermaid", tr("Diagramme")], ["code", tr("Code")]], view.kind, (value) => { view.kind = value; draw(); });
+  const projects = [["", tr("Alle Projekte")], ["none", tr("Ohne Projekt")], ...state.projects.map((p) => [p.id, p.name])];
+  if (!projects.some(([id]) => id === view.project)) view.project = "";
+  const project = librarySelect(tr("Projekt"), projects, view.project, (value) => { view.project = value; draw(); });
   const pick = node("button", "pill ghost clist-pick", tr("Auswählen"));
   pick.type = "button";
   const fresh = node("button", "pill primary clist-new");
   fresh.type = "button";
-  fresh.append(node("span", "", tr("Neuer Chat")));
-  fresh.addEventListener("click", () => startNew());
+  fresh.textContent = tr("Neu");
+  fresh.addEventListener("click", () => (view.tab === "schedules" ? editSchedule(null) : startNew()));
   const tools = node("div", "clist-tools");
-  tools.append(searchBox, pick, fresh);
+  tools.append(chatFilter, sharedType, kind, project, pick, fresh);
 
   const bar = node("div", "clist-bar");
   bar.append(tabs, tools);
   const list = node("div", "clist-list");
   const foot = node("div", "allchats-foot");
-  wrap.append(bar, list, foot);
+  wrap.append(top, bar, list, foot);
 
-  const loadIncoming = async () => {
-    try { view.incoming = await api("api/shared"); } catch { view.incoming = []; }
-    draw();
-  };
+  const projectName = (id) => (id ? state.projects.find((p) => p.id === id)?.name || "" : "");
 
-  const rowsFor = () => {
+  const drawChats = () => {
     const match = (c) => !view.query || wordsMatch(view.query, c.title) || view.hits.has(c.id);
-    const chats = state.chats.filter((c) => (view.tab === "archived" ? c.archived : view.tab === "shared" ? c.shared?.length : !c.archived)).filter(match);
-    return chats.map((c) => {
-      const found = view.hits.get(c.id);
-      return {
-        chat: c,
-        project: c.project_id ? state.projects.find((p) => p.id === c.project_id)?.name || "" : "",
-        snippet: found && !wordsMatch(view.query, c.title) ? found.snippet : "",
-      };
-    });
-  };
-
-  const empty = (iconName, text) => {
-    const box = node("div", "shared-empty");
-    box.append(icon(iconName), node("p", "", text));
-    return box;
-  };
-
-  const draw = () => {
-    if (state.view !== "allchats") return;
-    for (const [id, button] of tabButtons) button.setAttribute("aria-selected", String(id === view.tab));
-    const shared = view.tab === "shared";
-    pick.hidden = shared;
-    pick.textContent = view.selecting ? tr("Fertig") : tr("Auswählen");
-    searchBox.classList.toggle("open", searchBox.classList.contains("open") || !!view.query);
-    const nodes = [];
-    for (const { chat, project, snippet } of rowsFor()) {
-      nodes.push(chatListItem(chat, {
+    const chats = state.chats.filter((c) => (view.filter === "archived" ? c.archived : !c.archived)).filter(match);
+    const rows = chats.map((chat) => {
+      const found = view.hits.get(chat.id);
+      return chatListItem(chat, {
         selecting: view.selecting,
         chosen: view.chosen.has(chat.id),
-        project,
-        snippet,
+        project: projectName(chat.project_id),
+        snippet: found && !wordsMatch(view.query, chat.title) ? found.snippet : "",
+        stacked: true,
         onOpen: () => {
           if (view.selecting) {
             if (view.chosen.has(chat.id)) view.chosen.delete(chat.id); else view.chosen.add(chat.id);
@@ -1404,43 +1453,103 @@ function buildAllChats() {
             draw();
           } else selectChat(chat.id);
         },
-      }));
+      });
+    });
+    if (!rows.length) {
+      rows.push(view.query ? emptyBox("search", tr("Nichts gefunden."))
+        : view.filter === "archived" ? emptyBox("archive", tr("Das Archiv ist leer."))
+        : emptyBox("chat", tr("Noch keine Chats.")));
     }
-    if (shared) {
-      for (const c of view.incoming || []) {
-        if (view.query && !wordsMatch(view.query, c.title)) continue;
-        const item = node("div", "clist-item");
-        const open = node("button", "clist-open");
-        open.type = "button";
-        const text = node("span", "clist-text");
-        const line = node("span", "clist-line");
-        line.append(node("span", "clist-title", c.title));
-        text.append(line, node("span", "clist-snippet", tr("Von {0} · Stand {1}", c.owner, exactTime(c.taken_at))));
-        open.append(text);
-        open.addEventListener("click", () => { openSharedChat(c.id).catch(() => {}); });
-        item.append(open);
-        nodes.push(item);
-      }
-    }
-    if (!nodes.length) {
-      nodes.push(view.query ? empty("search", tr("Nichts gefunden."))
-        : view.tab === "archived" ? empty("archive", tr("Das Archiv ist leer."))
-        : shared ? empty("share", tr("Es ist nichts geteilt."))
-        : empty("chat", tr("Noch keine Chats.")));
-    }
-    list.replaceChildren(...nodes);
+    list.replaceChildren(...rows);
+  };
 
+  // „Geteilt“: mit dir (Links, die du geöffnet hast; mit Entfernen) und von dir (mit Projekt und Weg).
+  const drawShared = async (mine) => {
+    let incoming = [];
+    let incomingArt = [];
+    let mineArt = [];
+    try {
+      [incoming, incomingArt, mineArt] = await Promise.all([api("api/shared"), api("api/shared-artifacts"), api("api/artifacts?shared=true")]);
+    } catch (err) { if (mine === view.drawn) list.replaceChildren(node("p", "mem-hint", errorText(err, tr("Das hat nicht geklappt.")))); return; }
+    if (mine !== view.drawn) return;
+    const nodes = [];
+    const group = (heading, rows) => {
+      const found = rows.filter((r) => !view.query || wordsMatch(view.query, r.title));
+      if (found.length) nodes.push(node("p", "share-h", heading), ...found.map(libraryRow));
+    };
+    const remove = (path, id) => async () => {
+      try { await api(`${path}/${encodeURIComponent(id)}`, { method: "DELETE" }); } catch (err) { toast(errorText(err, tr("Das hat nicht geklappt."))); }
+      draw();
+    };
+    const how = (modes) => (modes.includes("public") ? tr("Jede Person mit dem Link") : tr("Personen dieser Instanz mit Link"));
+    const taken = (r) => tr("Von {0} · Stand {1}", r.owner, exactTime(r.taken_at));
+    if (view.sharedType !== "artifact") {
+      group(tr("Chats mit mir geteilt"), incoming.map((c) => ({ iconName: "chat", title: c.title, parts: [taken(c)], onOpen: () => openSharedChat(c.id).catch(() => {}), onRemove: remove("api/shared", c.id) })));
+    }
+    if (view.sharedType !== "chat") {
+      group(tr("Artefakte mit mir geteilt"), incomingArt.map((a) => ({ iconName: "code", title: a.title, parts: [taken(a)], onOpen: () => openSharedArtifact(a.id).catch(() => {}), onRemove: remove("api/shared-artifacts", a.id) })));
+    }
+    if (view.sharedType !== "artifact") {
+      group(tr("Chats von mir geteilt"), state.chats.filter((c) => c.shared?.length).map((c) => ({ iconName: "chat", title: c.title, parts: [how(c.shared)], project: projectName(c.project_id), onOpen: () => selectChat(c.id) })));
+    }
+    if (view.sharedType !== "chat") {
+      group(tr("Artefakte von mir geteilt"), mineArt.map((a) => ({
+        iconName: "code", title: a.title, parts: [a.chat_title, how(a.shared)], project: projectName(a.project_id),
+        onOpen: async () => { await selectChat(a.chat_id); await openArtifact(a.id).catch(() => {}); },
+      })));
+    }
+    if (!nodes.length) nodes.push(view.query ? emptyBox("search", tr("Nichts gefunden.")) : emptyBox("share", tr("Es ist nichts geteilt.")));
+    list.replaceChildren(...nodes);
+  };
+
+  const drawArtifacts = async (mine) => {
+    const params = new URLSearchParams();
+    if (view.query) params.set("q", view.query);
+    if (view.kind) params.set("kind", view.kind);
+    if (view.project) params.set("project", view.project);
+    let items;
+    try { items = await api(`api/artifacts${params.size ? `?${params}` : ""}`); } catch (err) { if (mine === view.drawn) list.replaceChildren(node("p", "mem-hint", errorText(err, tr("Das hat nicht geklappt.")))); return; }
+    if (mine !== view.drawn) return; // eine neuere Anfrage läuft schon
+    if (!items.length) {
+      const filtered = view.query || view.kind || view.project;
+      const empty = emptyBox("code", filtered ? tr("Keine passenden Artefakte.") : tr("Noch keine Artefakte. Bitte mich um eine Seite, Grafik, ein Dokument oder ein Skript."));
+      if (filtered) {
+        const reset = node("button", "pill ghost small", tr("Filter zurücksetzen"));
+        reset.type = "button";
+        reset.addEventListener("click", () => { Object.assign(view, { query: "", kind: "", project: "" }); search.value = ""; kind.value = ""; project.value = ""; draw(); });
+        empty.append(reset);
+      }
+      list.replaceChildren(empty);
+      return;
+    }
+    list.replaceChildren(...items.map((a) => {
+      const [label, ic] = artifactKinds()[a.kind] || [tr("Artefakt"), "code"];
+      return libraryRow({
+        iconName: ic, title: a.title, mark: a.shared?.length ? "share" : "",
+        parts: [a.kind === "code" && a.language ? `${label} · ${a.language}` : label, tr("Version {0}", a.version), updatedText(a.updated_at), a.chat_title, a.in_content ? tr("Treffer im Inhalt") : ""],
+        project: projectName(a.project_id),
+        onOpen: async () => { await selectChat(a.chat_id); await openArtifact(a.id).catch(() => {}); },
+      });
+    }));
+  };
+
+  const drawSchedules = () => {
+    const tasks = state.schedules.filter((t) => !view.query || wordsMatch(view.query, `${t.name} ${t.prompt || ""}`));
+    list.replaceChildren(scheduleList(tasks, !!view.query));
+  };
+
+  const drawFoot = () => {
     foot.hidden = !view.selecting;
     foot.replaceChildren();
     if (!view.selecting) return;
     const count = view.chosen.size;
     foot.append(node("span", "allchats-count", tr("{0} ausgewählt", count)));
     const chosen = () => state.chats.filter((c) => view.chosen.has(c.id));
-    const moveBtn = node("button", "pill", view.tab === "archived" ? tr("Zurückholen") : tr("Archivieren"));
+    const moveBtn = node("button", "pill", view.filter === "archived" ? tr("Zurückholen") : tr("Archivieren"));
     moveBtn.type = "button";
     moveBtn.disabled = count === 0;
     moveBtn.addEventListener("click", async () => {
-      await archiveChats(chosen(), view.tab !== "archived");
+      await archiveChats(chosen(), view.filter !== "archived");
       view.chosen.clear();
       draw();
     });
@@ -1463,27 +1572,49 @@ function buildAllChats() {
     foot.append(moveBtn, del);
   };
 
+  const hints = { chats: tr("Chats suchen"), shared: tr("Geteiltes suchen"), artifacts: tr("Artefakte suchen"), schedules: tr("Aufgaben suchen") };
+
+  const draw = () => {
+    if (state.view !== "library") return;
+    for (const [id, button] of tabButtons) button.setAttribute("aria-selected", String(id === view.tab));
+    search.placeholder = hints[view.tab];
+    search.setAttribute("aria-label", hints[view.tab]);
+    const chats = view.tab === "chats";
+    chatFilter.hidden = !chats;
+    chatFilter.value = view.filter;
+    sharedType.hidden = view.tab !== "shared";
+    kind.hidden = view.tab !== "artifacts";
+    project.hidden = view.tab !== "artifacts";
+    pick.hidden = !chats;
+    pick.textContent = view.selecting ? tr("Fertig") : tr("Auswählen");
+    fresh.hidden = !chats && view.tab !== "schedules";
+    const mine = ++view.drawn; // verspätete Antworten eines früheren Aufrufs werden verworfen
+    if (chats) drawChats();
+    else if (view.tab === "shared") drawShared(mine);
+    else if (view.tab === "artifacts") drawArtifacts(mine);
+    else drawSchedules();
+    drawFoot();
+  };
+
   pick.addEventListener("click", () => {
     view.selecting = !view.selecting;
     view.chosen.clear();
     view.armed = false;
     draw();
   });
-  search.addEventListener("blur", () => { if (!search.value) searchBox.classList.remove("open"); });
   search.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || !search.value) return;
     event.stopPropagation();
     search.value = "";
     search.dispatchEvent(new Event("input"));
-    searchBox.classList.remove("open");
-    search.blur();
   });
   search.addEventListener("input", () => {
     view.query = search.value.trim();
-    draw();
     clearTimeout(view.timer);
-    if (view.query.length < 2) { view.hits = new Map(); return; }
     const mine = ++view.seq;
+    if (view.tab === "shared" || view.tab === "artifacts") { view.timer = setTimeout(draw, 250); return; }
+    draw();
+    if (view.tab !== "chats" || view.query.length < 2) { view.hits = new Map(); return; }
     view.timer = setTimeout(async () => {
       try {
         const hits = await api(`api/search?q=${encodeURIComponent(view.query)}`);
@@ -1493,9 +1624,9 @@ function buildAllChats() {
       } catch { /* die Titelsuche bleibt */ }
     }, 250);
   });
-  allChatsDraw = draw;
+  libraryDraw = draw;
   draw();
-  if (view.tab === "shared") loadIncoming();
+  if (view.tab === "schedules") loadSchedules().catch(() => {});
 }
 
 // ------------------------------------------------------------- Projektansicht
@@ -6346,99 +6477,6 @@ async function shareArtifact(data) {
   $("sheet-panel").classList.remove("share-panel");
 }
 
-// Bibliothek: alle Artefakte der Person an einem Ort, mit Suche (Titel, Chat, Inhalt), Art und Projekt. Ein Klick öffnet den Chat samt Fenster.
-const artifactLibrary = { query: "", kind: "", project: "" };
-
-async function openArtifactLibrary() {
-  let picked = null;
-  await openSheet({
-    title: tr("Artefakte"), sub: tr("Alles, was die KI für dich gebaut hat"), plain: true, wide: true,
-    panel: (body) => {
-      body.classList.add("shared-panel", "art-lib");
-      const view = artifactLibrary;
-      const search = node("input", "field art-lib-search");
-      search.type = "search";
-      search.placeholder = tr("Artefakte suchen");
-      search.setAttribute("aria-label", tr("Artefakte suchen"));
-      search.value = view.query;
-      const project = node("select", "field art-lib-project");
-      project.setAttribute("aria-label", tr("Projekt"));
-      const tools = node("div", "art-lib-tools");
-      tools.append(search, project);
-      const tabs = node("div", "skills-tabs art-lib-kinds");
-      tabs.setAttribute("role", "tablist");
-      const tabButtons = new Map();
-      const kinds = [["", tr("Alle")], ["html", tr("Seiten")], ["svg", tr("Grafiken")], ["markdown", tr("Dokumente")], ["mermaid", tr("Diagramme")], ["code", tr("Code")]];
-      for (const [id, label] of kinds) {
-        const button = node("button", "skills-tab", label);
-        button.type = "button";
-        button.setAttribute("role", "tab");
-        button.addEventListener("click", () => { view.kind = id; draw(); });
-        tabButtons.set(id, button);
-        tabs.append(button);
-      }
-      const list = node("div", "shared-list art-lib-list");
-      body.append(tools, tabs, list);
-
-      const fillProjects = () => {
-        const options = [["", tr("Alle Projekte")], ["none", tr("Ohne Projekt")], ...state.projects.map((p) => [p.id, p.name])];
-        project.replaceChildren(...options.map(([value, label]) => { const o = node("option", "", label); o.value = value; return o; }));
-        if (!options.some(([value]) => value === view.project)) view.project = "";
-        project.value = view.project;
-      };
-
-      let seq = 0;
-      const draw = async () => {
-        for (const [id, button] of tabButtons) button.setAttribute("aria-selected", String(id === view.kind));
-        const mine = ++seq;
-        const params = new URLSearchParams();
-        if (view.query.trim()) params.set("q", view.query.trim());
-        if (view.kind) params.set("kind", view.kind);
-        if (view.project) params.set("project", view.project);
-        let items;
-        try { items = await api(`api/artifacts${params.size ? `?${params}` : ""}`); } catch (err) { list.textContent = errorText(err, tr("Das hat nicht geklappt.")); return; }
-        if (mine !== seq) return; // eine neuere Anfrage läuft schon
-        if (!items.length) {
-          const filtered = view.query.trim() || view.kind || view.project;
-          const empty = node("div", "shared-empty");
-          empty.append(icon("code"), node("p", "", filtered ? tr("Keine passenden Artefakte.") : tr("Noch keine Artefakte. Bitte mich um eine Seite, Grafik, ein Dokument oder ein Skript.")));
-          if (filtered) {
-            const reset = node("button", "pill ghost small", tr("Filter zurücksetzen"));
-            reset.type = "button";
-            reset.addEventListener("click", () => { Object.assign(view, { query: "", kind: "", project: "" }); search.value = ""; fillProjects(); draw(); });
-            empty.append(reset);
-          }
-          list.replaceChildren(empty);
-          return;
-        }
-        list.replaceChildren(...items.map((a) => {
-          const [label, ic] = artifactKinds()[a.kind] || [tr("Artefakt"), "code"];
-          const item = node("div", "shared-item");
-          const open = node("button", "shared-open");
-          open.type = "button";
-          const where = [state.projects.find((p) => p.id === a.project_id)?.name, a.chat_title].filter(Boolean).join(" · ");
-          const bits = [a.kind === "code" && a.language ? `${label} · ${a.language}` : label, tr("Version {0}", a.version), where, searchDate(a.updated_at)];
-          if (a.in_content) bits.push(tr("Treffer im Inhalt"));
-          const text = node("span", "share-text");
-          text.append(node("b", "", a.title), node("span", "share-hint", bits.filter(Boolean).join(" · ")));
-          open.append(icon(ic), text);
-          if (a.shared?.length) { const mark = icon("share"); mark.classList.add("art-lib-shared"); open.append(mark); open.title = tr("Geteilt"); }
-          open.addEventListener("click", () => { picked = async () => { await selectChat(a.chat_id); await openArtifact(a.id).catch(() => {}); }; closeSheet(true); });
-          item.append(open);
-          return item;
-        }));
-      };
-      let timer = 0;
-      search.addEventListener("input", () => { view.query = search.value; clearTimeout(timer); timer = setTimeout(draw, 250); });
-      project.addEventListener("change", () => { view.project = project.value; draw(); });
-      fillProjects();
-      draw();
-    },
-  });
-  $("sheet-panel").classList.remove("shared-panel", "art-lib");
-  if (picked) await picked();
-}
-
 // Die Karte im Chat zeigt die Versionsnummer; nach einer eigenen Änderung wird sie nachgezogen.
 function refreshArtifactCards(id) {
   const data = artifactUi.data;
@@ -7754,7 +7792,7 @@ function initShortcuts() {
     KeyO: () => startNew(),
     KeyF: () => openSearch(),
     KeyP: () => createProject(),
-    KeyG: () => (state.me?.schedules ? openSchedules() : null),
+    KeyG: () => openLibrary(),
   };
   document.addEventListener("keydown", (event) => {
     const mod = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
@@ -8848,19 +8886,18 @@ function setView(view) {
   $("messages").hidden = view !== "chat";
   $("composer").hidden = view !== "chat" && view !== "project";
   if (view !== "project") dockComposer(null);
-  $("schedules").hidden = view !== "schedules";
   $("skills").hidden = view !== "skills";
   $("servers").hidden = view !== "servers";
   $("house").hidden = view !== "house";
   if (view !== "servers" && typeof srvStop === "function") srvStop();
-  $("allchats").hidden = view !== "allchats";
+  $("library").hidden = view !== "library";
   $("project").hidden = view !== "project";
   $("settings").hidden = view !== "settings";
   rememberView(view);
   syncIncognito();
   syncPresence();
   if (view !== "settings") { settingsStop(); settingsStop = () => {}; }
-  $("nav-schedules").classList.toggle("active", view === "schedules");
+  $("nav-library").classList.toggle("active", view === "library");
   $("nav-skills").classList.toggle("active", view === "skills");
   $("nav-servers").classList.toggle("active", view === "servers");
   $("nav-house").classList.toggle("active", view === "house");
@@ -8874,24 +8911,8 @@ function stampText(ts) {
 
 async function loadSchedules() {
   if (!state.me?.schedules) return;
-  try { state.schedules = await api("api/schedules"); } catch (err) { if (state.view === "schedules") toast(errorText(err, tr("Die Aufgaben sind gerade nicht erreichbar."))); return; }
-  if (state.view === "schedules") renderSchedules();
-}
-
-async function openSchedules() {
-  setView("schedules");
-  detachRun();
-  releaseRecent();
-  state.activeId = null;
-  rememberActive();
-  state.newProject = null;
-  state.heldUnread = null;
-  renderSide();
-  closeMenu();
-  setTitle(tr("Geplant"));
-  renderSchedules();
-  await loadSchedules();
-  $("schedules").scrollTop = 0;
+  try { state.schedules = await api("api/schedules"); } catch (err) { if (onSchedules()) toast(errorText(err, tr("Die Aufgaben sind gerade nicht erreichbar."))); return; }
+  if (onSchedules()) libraryDraw?.();
 }
 
 function scheduleStatus(task) {
@@ -8945,31 +8966,25 @@ function scheduleCard(task) {
   return card;
 }
 
-function renderSchedules() {
-  const wrap = $("sched-wrap");
-  wrap.replaceChildren();
-  const head = node("div", "sched-top");
-  const heading = node("div", "");
-  heading.append(node("h2", "", tr("Geplant")), node("p", "sched-intro", tr("Die KI erledigt Aufgaben zu festen Zeiten, auch wenn du nicht da bist. Das Ergebnis steht danach als neuer Chat in der Liste.")));
-  const add = node("button", "pill primary");
-  add.type = "button";
-  add.append(icon("plus"), node("span", "", tr("Neue Aufgabe")));
-  add.addEventListener("click", () => editSchedule(null));
-  head.append(heading, add);
-  wrap.append(head);
+function scheduleList(tasks, filtered) {
+  const box = node("div", "sched-wrap");
+  box.append(node("p", "sched-intro", tr("Die KI erledigt Aufgaben zu festen Zeiten, auch wenn du nicht da bist. Das Ergebnis steht danach als neuer Chat in der Liste.")));
   if (!state.schedules.length) {
     const empty = node("div", "sched-empty");
     empty.append(
       node("p", "", tr("Noch keine geplanten Aufgaben.")),
       node("p", "mem-hint", tr("Zum Beispiel: jeden Morgen um 7 Uhr eine Zusammenfassung, was im Haus offen oder auffällig ist, oder jeden Freitag eine Übersicht der neuen Issues in einem Repository.")),
     );
-    wrap.append(empty);
+    box.append(empty);
+  } else if (!tasks.length && filtered) {
+    box.append(emptyBox("search", tr("Nichts gefunden.")));
   } else {
     const list = node("div", "sched-list");
-    for (const task of state.schedules) list.append(scheduleCard(task));
-    wrap.append(list);
+    for (const task of tasks) list.append(scheduleCard(task));
+    box.append(list);
   }
-  wrap.append(node("p", "sched-note", tr("Geplante Aufgaben dürfen lesen: Home Assistant (Zustände, Verlauf), GitHub, das Gedächtnis und das Web. Ändern oder schalten können sie nichts, und sie stellen keine Rückfragen. Sie verbrauchen wie jede Nachricht Kontingent deines Abos.")));
+  box.append(node("p", "sched-note", tr("Geplante Aufgaben dürfen lesen: Home Assistant (Zustände, Verlauf), GitHub, das Gedächtnis und das Web. Ändern oder schalten können sie nichts, und sie stellen keine Rückfragen. Sie verbrauchen wie jede Nachricht Kontingent deines Abos.")));
+  return box;
 }
 
 async function toggleSchedule(task) {
@@ -9188,7 +9203,7 @@ async function shareChat(chat) {
 function shareTexts(kind) {
   if (kind === "artifact") {
     return {
-      instance: tr("Wer den Link öffnet, findet das Artefakt unter „Geteilt“. Er oder sie kann den Code lesen und kopieren."),
+      instance: tr("Wer den Link öffnet, findet das Artefakt in der Bibliothek unter „Geteilt“. Er oder sie kann den Code lesen und kopieren."),
       public: tr("Lesen ohne Anmeldung, nur der Code. Der Link ist lang und lässt sich nicht erraten. Leite ihn nur an Menschen weiter, denen du das Artefakt zeigen willst."),
       private: tr("Niemand sonst sieht dieses Artefakt. Wähle oben, wie du es teilen willst."),
       note: tr("Wer Zugriff hat, sieht den Code so, wie er jetzt ist, und nie eine ausgeführte Seite. Teile keine persönlichen Informationen oder Inhalte Dritter ohne Erlaubnis."),
@@ -9393,96 +9408,12 @@ async function drawSharePanel(body, chat, view = { open: false }, kind = "chat")
   await load();
 }
 
-// „Geteilt“: alles, was geteilt ist. Mit dir (Personen, deren Link du geöffnet hast; mit Entfernen) und von dir (mit Projekt und Weg).
-// Gedacht auch für künftig teilbare Dinge. Steht nichts darin, zeigt die Seite nur den Hinweis.
-async function openSharedChats() {
-  let picked = null;
-  await openSheet({
-    title: tr("Geteilt"), plain: true,
-    panel: (body) => {
-      body.classList.add("shared-panel");
-      const draw = async () => {
-        let incoming = [];
-        let incomingArt = [];
-        let mineArt = [];
-        try {
-          [incoming, incomingArt, mineArt] = await Promise.all([api("api/shared"), api("api/shared-artifacts"), api("api/artifacts?shared=true")]);
-        } catch (err) { body.textContent = errorText(err, tr("Das hat nicht geklappt.")); return; }
-        const mine = state.chats.filter((c) => c.shared?.length);
-        const nodes = [];
-        const group = (heading, rows, iconName = "chat", removePath = "api/shared") => {
-          nodes.push(node("p", "share-h", heading));
-          const list = node("div", "shared-list");
-          for (const r of rows) {
-            const item = node("div", "shared-item");
-            const open = node("button", "shared-open");
-            open.type = "button";
-            const t = node("span", "share-text");
-            t.append(node("b", "", r.title), node("span", "share-hint", r.sub));
-            open.append(icon(iconName), t);
-            open.addEventListener("click", () => { picked = r.open; closeSheet(true); });
-            item.append(open);
-            if (r.remove) {
-              const rm = node("button", "shared-remove");
-              rm.type = "button";
-              rm.setAttribute("aria-label", tr("Entfernen"));
-              rm.title = tr("Entfernen");
-              rm.append(icon("trash"));
-              rm.addEventListener("click", async () => {
-                try { await api(`${removePath}/${encodeURIComponent(r.id)}`, { method: "DELETE" }); } catch (err) { toast(errorText(err, tr("Das hat nicht geklappt."))); }
-                draw();
-              });
-              item.append(rm);
-            }
-            list.append(item);
-          }
-          nodes.push(list);
-        };
-        const how = (modes) => (modes.includes("public") ? tr("Jede Person mit dem Link") : tr("Personen dieser Instanz mit Link"));
-        const projectOf = (id) => (id ? state.projects.find((p) => p.id === id)?.name || "" : "");
-        if (incoming.length) {
-          group(tr("Chats mit mir geteilt"), incoming.map((c) => ({
-            id: c.id, title: c.title, sub: tr("Von {0} · Stand {1}", c.owner, exactTime(c.taken_at)), open: () => openSharedChat(c.id), remove: true,
-          })));
-        }
-        if (incomingArt.length) {
-          group(tr("Artefakte mit mir geteilt"), incomingArt.map((a) => ({
-            id: a.id, title: a.title, sub: tr("Von {0} · Stand {1}", a.owner, exactTime(a.taken_at)), open: () => openSharedArtifact(a.id), remove: true,
-          })), "code", "api/shared-artifacts");
-        }
-        if (mine.length) {
-          group(tr("Chats von mir geteilt"), mine.map((c) => {
-            const project = projectOf(c.project_id);
-            return { id: c.id, title: c.title, sub: project ? `${project} · ${how(c.shared)}` : how(c.shared), open: () => selectChat(c.id) };
-          }));
-        }
-        if (mineArt.length) {
-          group(tr("Artefakte von mir geteilt"), mineArt.map((a) => {
-            const project = projectOf(a.project_id);
-            const where = project ? `${project} · ${a.chat_title}` : a.chat_title;
-            return { id: a.id, title: a.title, sub: `${where} · ${how(a.shared)}`, open: async () => { await selectChat(a.chat_id); await openArtifact(a.id).catch(() => {}); } };
-          }), "code");
-        }
-        if (!incoming.length && !incomingArt.length) {
-          const empty = node("div", "shared-empty");
-          empty.append(icon("share"), node("p", "", tr("Es wurde nichts mit dir geteilt.")));
-          nodes.unshift(empty);
-        }
-        body.replaceChildren(...nodes);
-      };
-      draw();
-    },
-  });
-  $("sheet-panel").classList.remove("shared-panel");
-  if (picked) await picked();
-}
-
 // Einen Link (oder nur den Code) öffnen: Der Chat erscheint danach unter „Geteilt“.
 async function takeSharedLink(text) {
   try {
     const found = await api("api/shared/open", { method: "POST", body: JSON.stringify({ token: text.trim().slice(0, 600) }) });
     if (found.mine) toast(found.kind === "artifact" ? tr("Das ist dein eigenes Artefakt.") : tr("Das ist dein eigener Chat."));
-    else toast(tr("„{0}“ steht jetzt unter „Geteilt“.", found.title));
+    else toast(tr("„{0}“ steht jetzt in der Bibliothek unter „Geteilt“.", found.title));
     return found;
   } catch (err) {
     toast(errorText(err, tr("Das hat nicht geklappt.")));
@@ -9578,13 +9509,14 @@ function searchActions() {
     { icon: "plus", label: tr("Neuer Chat"), run: () => startNew() },
     { icon: "folder", label: tr("Neues Projekt"), run: () => createProject() },
     { icon: "skill", label: tr("Plugins"), run: () => openSkills() },
-    { icon: "code", label: tr("Artefakte"), run: () => openArtifactLibrary() },
+    { icon: "library", label: tr("Bibliothek"), run: () => openLibrary() },
+    { icon: "code", label: tr("Artefakte"), run: () => openLibrary("artifacts") },
   ];
   if (state.me?.house) list.push({ icon: "check", label: tr("Haus"), run: () => openHouse() });
-  if (state.me?.schedules) list.push({ icon: "clock", label: tr("Geplant"), run: () => openSchedules() });
+  if (state.me?.schedules) list.push({ icon: "clock", label: tr("Geplante Aufgaben"), run: () => openLibrary("schedules") });
   if (state.me?.servers) list.push({ icon: "server", label: tr("Server"), run: () => openServers() });
   if (state.me?.memory) list.push({ icon: "memory", label: tr("Gedächtnis"), run: () => openMemory() });
-  if (canShare()) list.push({ icon: "share", label: tr("Geteilte Chats"), run: () => openSharedChats() });
+  if (canShare()) list.push({ icon: "share", label: tr("Geteilte Chats"), run: () => openLibrary("shared") });
   list.push({ icon: "download", label: tr("Meine Daten"), run: () => openMyData() });
   return list.map((a) => ({ ...a, id: `a-${a.label}`, title: a.label, meta: "", marks: [] }));
 }
@@ -9629,7 +9561,7 @@ function projectEntry(project) {
 }
 
 function scheduleEntry(task) {
-  return { id: `s-${task.id}`, icon: "clock", title: task.name, meta: "", marks: task.running ? [runningMark()] : [], run: () => openSchedules() };
+  return { id: `s-${task.id}`, icon: "clock", title: task.name, meta: "", marks: task.running ? [runningMark()] : [], run: () => openLibrary("schedules") };
 }
 
 function searchPanel(body) {
@@ -11155,12 +11087,10 @@ async function init() {
   $("menu-composer").addEventListener("click", openMenu);
   $("drawer-scrim").addEventListener("click", closeMenu);
   $("new-chat").addEventListener("click", () => startNew());
-  $("nav-schedules").addEventListener("click", () => { openSchedules().catch(() => {}); });
   $("nav-search").addEventListener("click", () => { openSearch().catch(() => {}); });
   $("nav-house").addEventListener("click", () => { openHouse().catch(() => {}); });
   $("nav-skills").addEventListener("click", () => { openSkills().catch(() => {}); });
-  $("nav-shared").addEventListener("click", () => { openSharedChats().catch(() => {}); });
-  $("nav-artifacts").addEventListener("click", () => { openArtifactLibrary().catch(() => {}); });
+  $("nav-library").addEventListener("click", () => { openLibrary().catch(() => {}); });
   initCrumbs();
   initShortcuts();
   $("account").addEventListener("click", () => { accountMenu().catch(() => {}); });
@@ -11212,7 +11142,6 @@ async function init() {
     try { webStored = localStorage.getItem("ki-web"); } catch { /* optional */ }
     state.web = webStored !== "off";
     useChatModel(null);
-    $("nav-schedules").hidden = !state.me.schedules;
     $("nav-house").hidden = !state.me.house;
     houseBadge(state.me.house_open);
     $("tools").addEventListener("click", () => { toolsMenu().catch(() => {}); });
@@ -11241,10 +11170,9 @@ async function init() {
     const again = rememberedActive();
     if (view === "settings" && narrowScreen()) await openSettings(detail);
     else if (view === "skills") await openSkills(["connectors", "skills"].includes(detail) ? detail : "all");
-    else if (view === "schedules" && state.me.schedules) await openSchedules();
     else if (view === "servers" && state.me.servers) await openServers(["updates", "activity", "add"].includes(detail) ? detail : "overview");
     else if (view === "house" && state.me.house) await openHouse(detail);
-    else if (view === "allchats") await openAllChats(["shared", "archived"].includes(detail) ? detail : "active");
+    else if (view === "library") await openLibrary(detail === "archived" ? "chats" : detail || "chats", detail === "archived" ? "archived" : "active");
     else if (view === "project" && projectOf(detail)) await openProject(detail);
     else if (again && state.chats.some((c) => c.id === again)) await selectChat(again);
     openFromNotification().then(showWaiting).catch(() => {});

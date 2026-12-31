@@ -18,6 +18,7 @@ und Seiten-Befehle bei PDF (die Seitenliste ändert sich dort der Reihe nach, ``
 from __future__ import annotations
 
 import copy
+import dataclasses
 import io
 import re
 from collections.abc import Callable
@@ -402,9 +403,104 @@ def _set_par_text(par, text: str) -> None:
         par.add_run(text)
 
 
+def _set_rich_text(par, text: str) -> None:
+    """Wie ``_set_par_text``, aber ``**fett**`` und ``*kursiv*`` werden Formatierung. Die übrige Schrift bleibt."""
+    from . import mdblocks as md
+
+    runs = md.inline(text)
+    if not any(style for _, style in runs):
+        _set_par_text(par, text)
+        return
+    _set_par_text(par, "")
+    base = par.runs[0]._r
+    last = base
+    for piece, style in runs:
+        clone = copy.deepcopy(base)
+        last.addnext(clone)
+        last = clone
+        run = _par_runs(par)[[r._r for r in _par_runs(par)].index(clone)]
+        run.text = piece
+        if "b" in style:
+            run.bold = True
+        if "i" in style:
+            run.italic = True
+    base.getparent().remove(base)
+
+
+def _markdown_elements(doc, text: str, style: str) -> list | None:
+    """Markdown mit Überschriften, Listen oder Tabellen als Word-Elemente (am Dokumentende erzeugt, der Aufrufer versetzt sie).
+
+    ``None``, wenn es nur ein schlichter Absatz ist – den behandelt der Aufrufer wie bisher.
+    """
+    from . import design, outbox
+    from . import mdblocks as md
+
+    blocks = md.parse(text)
+    if not blocks or (len(blocks) == 1 and blocks[0][0] == "p" and not any(s for _, s in blocks[0][1]) and "\n" not in text.strip()):
+        return None
+    names = {s.name for s in doc.styles}
+    body = doc.element.body
+    before = set(body.iterchildren())
+
+    def paragraph(runs, style_name: str = "", prefix: str = "", **kw):
+        par = doc.add_paragraph(style=style_name if style_name in names else None)
+        if prefix:
+            par.add_run(prefix)
+        outbox._docx_runs(par, runs, **kw)
+        return par
+
+    for block in blocks:
+        kind = block[0]
+        if kind == "h":
+            name = f"Heading {min(block[1], 4)}"
+            paragraph(block[2], name, bold=name not in names)
+        elif kind in ("p", "quote"):
+            paragraph(block[1], style)
+        elif kind == "list":
+            wanted = "List Number" if block[1] else "List Bullet"
+            for n, (level, runs) in enumerate(block[2], 1):
+                name = f"{wanted} {min(level, 2) + 1}" if level else wanted
+                name = name if name in names else wanted
+                paragraph(runs, name, "" if name in names else (f"{n}. " if block[1] else "• "))
+        elif kind == "table":
+            section = doc.sections[0]
+            width = (section.page_width - section.left_margin - section.right_margin) / 360000 if section.page_width else 16.0
+            _new_table(doc, block[1], width, design)
+        elif kind == "code":
+            for line in (block[1] or " ").split("\n"):
+                paragraph([(line or " ", "c")])
+    return [el for el in body.iterchildren() if el not in before]
+
+
+def _new_table(doc, rows, width_cm: float, design):
+    """Neue Tabelle im Stil der vorhandenen: deren Kopffarbe wird übernommen."""
+    from docx.oxml.ns import qn
+
+    from . import outbox
+
+    theme = design.DEFAULT_THEME
+    for table in doc.tables:
+        shading = table.rows[0].cells[0]._tc.find(f"{qn('w:tcPr')}/{qn('w:shd')}") if table.rows else None
+        fill = shading.get(qn("w:fill")) if shading is not None else None
+        if fill and re.fullmatch(r"[0-9A-Fa-f]{6}", fill) and fill.upper() != "FFFFFF":
+            r, g, b = (int(fill[i:i + 2], 16) for i in (0, 2, 4))
+            if 0.299 * r + 0.587 * g + 0.114 * b < 150:  # nur dunkle Köpfe tragen die weiße Schrift
+                theme = dataclasses.replace(theme, head=fill.upper())
+                break
+    if "Table Grid" not in {s.name for s in doc.styles}:
+        from docx.enum.style import WD_STYLE_TYPE
+
+        doc.styles.add_style("Table Grid", WD_STYLE_TYPE.TABLE)
+
+    def runs_in(par, runs, **kw):
+        outbox._docx_runs(par, runs, **kw)
+
+    return outbox._docx_table(doc, rows, theme, width_cm, runs_in)
+
+
 def _set_cell_text(cell, text: str) -> None:
     pars = cell.paragraphs
-    _set_par_text(pars[0], text)
+    _set_rich_text(pars[0], text)
     for extra in pars[1:]:
         extra._p.getparent().remove(extra._p)
 
@@ -453,7 +549,7 @@ def edit_docx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
                 n = _int(op, "index")
                 par = _pick(pars, n, "Absatz")
                 if "text" in op:
-                    _set_par_text(par, _str(op, "text", allow_empty=True))
+                    _set_rich_text(par, _str(op, "text", allow_empty=True))
                 _apply_style(par, _str(op, "style", required=False))
                 report.append(f"Absatz {n} gesetzt")
             elif kind == "insert_paragraph":
@@ -461,6 +557,18 @@ def edit_docx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
                 if after > len(pars):
                     raise EditError(f"„after“ ist {after}, das Dokument hat {len(pars)} Absätze.")
                 text = _str(op, "text", allow_empty=True)
+                elements = _markdown_elements(doc, text, _str(op, "style", required=False))
+                if elements is not None:
+                    if after == 0 and pars:
+                        for element in elements:
+                            pars[0]._p.addprevious(element)
+                    elif after:
+                        anchor = pars[after - 1]._p
+                        for element in elements:
+                            anchor.addnext(element)
+                            anchor = element
+                    report.append(f"{len(elements)} Element(e) nach Absatz {after} eingefügt")
+                    continue
                 if after == 0:
                     par = _new_paragraph(pars[0]._p, pars[0]._parent, before=True) if pars else doc.add_paragraph()
                 else:
@@ -470,6 +578,10 @@ def edit_docx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
                 _apply_style(par, _str(op, "style", required=False))
                 report.append(f"Absatz nach {after} eingefügt")
             elif kind == "append":
+                elements = _markdown_elements(doc, _str(op, "text", allow_empty=True), _str(op, "style", required=False))
+                if elements is not None:
+                    report.append(f"{len(elements)} Element(e) am Ende angehängt")
+                    continue
                 par = doc.add_paragraph(_str(op, "text", allow_empty=True))
                 _apply_style(par, _str(op, "style", required=False))
                 report.append("Absatz am Ende angehängt")
@@ -483,14 +595,19 @@ def edit_docx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
                 if not isinstance(rows, list) or not rows or not all(isinstance(r, list) for r in rows):
                     raise EditError("„rows“ muss eine Liste von Zeilen (Listen von Texten) sein.")
                 cols = max(len(r) for r in rows)
-                table = doc.add_table(rows=len(rows), cols=cols)
-                try:
-                    table.style = _str(op, "style", required=False) or "Table Grid"
-                except KeyError:
-                    pass
-                for r, row in enumerate(rows):
-                    for c, value in enumerate(row):
-                        _set_cell_text(table.cell(r, c), "" if value is None else str(value))
+                if not cols:
+                    raise EditError("„rows“ enthält keine Zellen.")
+                section = doc.sections[0]
+                width = (section.page_width - section.left_margin - section.right_margin) / 360000 if section.page_width else 16.0
+                from . import design, mdblocks
+
+                table = _new_table(doc, [[mdblocks.inline("" if c >= len(row) or row[c] is None else str(row[c])) for c in range(cols)] for row in rows], width, design)
+                style = _str(op, "style", required=False)
+                if style:
+                    try:
+                        table.style = style
+                    except KeyError:
+                        pass
                 after = _int(op, "after", minimum=0, default=len(pars))
                 if after > len(pars):
                     raise EditError(f"„after“ ist {after}, das Dokument hat {len(pars)} Absätze.")
@@ -606,6 +723,8 @@ def read_xlsx(data: bytes, part: Any) -> str:
         merged = f", verbundene Zellen: {', '.join(str(m) for m in list(ws.merged_cells.ranges)[:8])}" if ws.merged_cells.ranges else ""
         out.append(f"\n## Blatt „{ws.title}“ ({total_rows} Zeilen × {total_cols} Spalten{merged}), Ausschnitt {get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row}")
         out.append("Zeile | " + " | ".join(get_column_letter(c) for c in range(min_col, max_col + 1)))
+        if ws.tables:
+            out.append("Excel-Tabellen: " + ", ".join(f"{name} ({ref})" for name, ref in ws.tables.items()))
         cws = cached[ws.title]
         for row in range(min_row, max_row + 1):
             cells = []
@@ -645,12 +764,17 @@ def _col_index(value: Any) -> int:
 
 
 def _set_value(cell, value: Any, as_text: bool = False) -> None:
-    from . import outbox
+    from . import outbox, sheetlayout
 
     if as_text and isinstance(value, str):
         cell.value = value
         cell.data_type = "s"
         return
+    value, bold, link = sheetlayout.strip_markdown(value)
+    if bold:
+        sheetlayout.with_font(cell, b=True)
+    if link:
+        cell.hyperlink = link
     new, fmt = outbox._cell_value(value)
     cell.value = new
     if fmt:
@@ -839,7 +963,11 @@ def edit_xlsx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
     from openpyxl.utils import get_column_letter, range_boundaries
     from openpyxl.utils.cell import coordinate_from_string
 
+    from . import design, sheetlayout
+
     wb = _load_xlsx(data)
+    written: dict[int, set[tuple[int, int]]] = {}  # je Blatt die beschriebenen Zellen: Tabellen wachsen mit
+    lost_tables: list[str] = []
     report: list[str] = []
     drawings = _drawing_parts(data)  # je Blatt der Zeichnungsteil des Originals (Diagramme, Bilder, Formen)
     sheets_before = list(wb.worksheets)
@@ -862,6 +990,7 @@ def edit_xlsx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
                 except Exception:  # noqa: BLE001 - openpyxl wirft eigene Ausnahmen
                     raise EditError(f"Zelle „{ref}“ ist ungültig (Beispiel: B7).") from None
                 _set_value(ws[ref], op.get("value"), _bool(op, "as_text", False))
+                written.setdefault(id(ws), set()).add((ws[ref].row, ws[ref].column))
                 report.append(f"{ws.title}!{ref} gesetzt")
             elif kind == "set_range":
                 ws = _sheet(wb, op.get("sheet"))
@@ -878,6 +1007,7 @@ def edit_xlsx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
                 for r, row in enumerate(rows):
                     for c, value in enumerate(row):
                         _set_value(ws.cell(row0 + r, col0 + c), value, _bool(op, "as_text", False))
+                        written.setdefault(id(ws), set()).add((row0 + r, col0 + c))
                 report.append(f"{ws.title}: {len(rows)} Zeile(n) ab {start} geschrieben")
             elif kind == "clear_range":
                 ws = _sheet(wb, op.get("sheet"))
@@ -897,6 +1027,8 @@ def edit_xlsx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
                 at, count = _int(op, "at"), _int(op, "count", default=1)
                 shifted = True
                 (ws.insert_rows if kind == "insert_rows" else ws.delete_rows)(at, count)
+                lost_tables += sheetlayout.shift_tables(ws, rows=True, at=at, count=count, insert=kind == "insert_rows")
+                written.pop(id(ws), None)
                 report.append(f"{ws.title}: {count} Zeile(n) ab {at} {'eingefügt' if kind == 'insert_rows' else 'gelöscht'}")
                 ctx.notes.append("Formeln und verbundene Zellen werden beim Einfügen/Löschen von Zeilen nicht angepasst; prüfe Formeln, die auf verschobene Zellen zeigen.") if "zeilen-formeln" not in " ".join(ctx.notes) else None
             elif kind in ("insert_cols", "delete_cols"):
@@ -904,6 +1036,8 @@ def edit_xlsx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
                 at, count = _col_index(op.get("at")), _int(op, "count", default=1)
                 shifted = True
                 (ws.insert_cols if kind == "insert_cols" else ws.delete_cols)(at, count)
+                lost_tables += sheetlayout.shift_tables(ws, rows=False, at=at, count=count, insert=kind == "insert_cols")
+                written.pop(id(ws), None)
                 report.append(f"{ws.title}: {count} Spalte(n) ab {get_column_letter(at)} {'eingefügt' if kind == 'insert_cols' else 'gelöscht'}")
             elif kind == "add_sheet":
                 title = _str(op, "name")[:31]
@@ -913,6 +1047,8 @@ def edit_xlsx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
                 for r, row in enumerate(op.get("rows") or [], 1):
                     for c, value in enumerate(row, 1):
                         _set_value(ws.cell(r, c), value)
+                if op.get("rows"):  # ein neues Blatt sieht aus wie eines von file_create
+                    sheetlayout.style(wb, ws, design.DEFAULT_THEME)
                 report.append(f"Blatt „{title}“ angelegt")
             elif kind == "rename_sheet":
                 ws = _sheet(wb, op.get("sheet"))
@@ -940,6 +1076,12 @@ def edit_xlsx(data: bytes, ops: list[dict], ctx: Context) -> tuple[bytes, list[s
     except Exception:  # noqa: BLE001
         names = set()
     lost = [label for key, label in (("xl/pivotTables/", "Pivot-Tabellen"), ("xl/vbaProject", "Makros"), ("xl/chartsheets/", "eigene Diagrammblätter")) if any(n.startswith(key) for n in names)]
+    for ws in wb.worksheets:
+        if written.get(id(ws)):
+            sheetlayout.grow_tables(ws, written[id(ws)])
+    sheetlayout.sync_tables(wb)
+    if lost_tables:
+        ctx.notes.append("Diese Excel-Tabellen gibt es nach dem Löschen nicht mehr als Tabelle (Kopfzeile oder alle Daten weg): " + ", ".join(lost_tables) + ".")
     out = io.BytesIO()
     wb.save(out)
     result = out.getvalue()

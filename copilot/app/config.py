@@ -125,7 +125,7 @@ class Settings:
     openai_limit_month: int = OPENAI_LIMIT_MONTH_DEFAULT  # Tausend Token im Monat für alle Personen zusammen (0 = kein Limit)
     max_turns: int = MAX_TURNS_DEFAULT  # Schritte (Werkzeugaufrufe) je Antwort; 0 = unbegrenzt (die Zeitgrenze der Antwort bleibt)
     web_access_default: str = "on"  # Websuche und Seiten lesen (on | off), pro Benutzer überschreibbar (web_access)
-    schedules_enabled: bool = True  # geplante Aufgaben (Menüpunkt „Geplant“)
+    schedules_enabled: bool = True  # geplante Aufgaben (Bibliothek, Reiter „Geplante Aufgaben“)
     incognito_enabled: bool = True  # Inkognito-Chat (nichts wird gespeichert)
     restore_snapshot: str = ""
     export_database: bool = False  # Datenbank beim Start in den Config-Ordner kopieren (Umzug in ein anderes Add-on)
