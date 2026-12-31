@@ -82,7 +82,7 @@ configuration:
         description: 'Höchstzahl der Einträge je Gedächtnis: je Person, für den Haushalt und je Projekt. -1 (Standard) oder 0 = unbegrenzt. Ist eine Zahl eingetragen und erreicht, kann nichts Neues gespeichert werden, bis Einträge gelöscht oder zusammengefasst sind; vorhandene Einträge bleiben und lassen sich weiter ändern.'
       schedules_enabled:
         name: Geplante Aufgaben erlauben
-        description: 'An (Standard): Menüpunkt „Geplant“, in dem die KI zu festen Zeiten Aufgaben erledigt (nur lesend, ohne Rückfragen). Aus: keine geplanten Aufgaben, bestehende ruhen. Geplante Läufe verbrauchen Kontingent deines Abos.'
+        description: 'An (Standard): In der Bibliothek der Reiter „Geplante Aufgaben“, in dem die KI zu festen Zeiten Aufgaben erledigt (nur lesend, ohne Rückfragen). Aus: keine geplanten Aufgaben, bestehende ruhen. Geplante Läufe verbrauchen Kontingent deines Abos.'
       incognito_enabled:
         name: Inkognito-Chat erlauben
         description: 'An (Standard): Neben „Neuer Chat“ gibt es das Gespenster-Symbol für einen Inkognito-Chat. Er steht in keiner Liste und Suche, nutzt und ändert kein Gedächtnis, wird nicht exportiert und beim Schließen gelöscht. Aus: kein Inkognito-Chat.'

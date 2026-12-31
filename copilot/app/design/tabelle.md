@@ -3,8 +3,9 @@
 Eine Tabelle ist eine Arbeitsfläche: Man soll Zahlen vergleichen, sortieren, filtern und nachrechnen können.
 
 **Aufbau**
-- Erste Zeile = Kopfzeile mit kurzen, eindeutigen Spaltennamen und der Einheit („Betrag (€)“, „Datum“). Sie wird farbig gesetzt, fixiert und bekommt einen Filter.
-- Eine Zeile = ein Datensatz, eine Spalte = ein Merkmal. Keine leeren Zeilen oder Spalten mitten in den Daten, keine verbundenen Zellen, keine Zwischensummen mitten in der Liste.
+- Erste Zeile = Kopfzeile mit kurzen, eindeutigen Spaltennamen und der Einheit („Betrag (€)“, „Datum“). Zeile und Daten werden eine echte Excel-Tabelle (Filter, Streifen, wächst beim Ergänzen mit), die Kopfzeile wird fixiert.
+- Ein Titel ist möglich: als Zeile mit nur einer Zelle über der Kopfzeile, danach gern eine Leerzeile. Eine zweite Tabelle auf demselben Blatt beginnt nach einer Leerzeile mit eigener Kopfzeile. **Formelbezüge zählen Titel- und Leerzeilen mit**: Steht die Kopfzeile in Zeile 4, beginnen die Daten in Zeile 5.
+- Eine Zeile = ein Datensatz, eine Spalte = ein Merkmal. Keine leeren Zeilen oder Spalten mitten in den Daten (sie beenden die Tabelle), keine verbundenen Zellen, keine Zwischensummen mitten in der Liste.
 - Gehört nicht zusammen, kommt auf ein eigenes Blatt (`sheets`), mit sprechendem Namen (höchstens 31 Zeichen). Reihenfolge: Übersicht oder Eingaben zuerst, Rechnungen danach, Rohdaten zuletzt.
 
 **Zahlen und Formeln**

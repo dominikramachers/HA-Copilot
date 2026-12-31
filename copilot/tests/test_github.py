@@ -178,10 +178,10 @@ class Chat:
         return self.n
 
 
-def toolbox(gh: FakeGithub, chat: Chat, level="write", repos=(), confirm=True, files=None):
+def toolbox(gh: FakeGithub, chat: Chat, level="write", repos=(), files=None):
     box = GithubToolbox(
         GithubApi(TOKEN, transport=gh.transport()), level,
-        policy=RepoPolicy(repos), confirm_writes=confirm,
+        policy=RepoPolicy(repos),
         force_confirm=lambda: chat.attachments or chat.touched,
         ask=chat.ask, record=chat.events.append,
         chat_allowed=lambda repo: chat.allowed_chat, allow_chat=lambda repo: setattr(chat, "allowed_chat", True),
@@ -270,7 +270,7 @@ def test_read_tools_show_repos_files_and_lists():
 
 def test_level_none_offers_nothing_and_read_cannot_write():
     gh, chat = FakeGithub(), Chat()
-    assert GithubToolbox(GithubApi(TOKEN), "none", policy=RepoPolicy(), confirm_writes=True, force_confirm=lambda: False, ask=chat.ask,
+    assert GithubToolbox(GithubApi(TOKEN), "none", policy=RepoPolicy(), force_confirm=lambda: False, ask=chat.ask,
                          record=chat.events.append, chat_allowed=lambda repo: False, allow_chat=lambda repo: None, next_id=chat.next_id).specs() == []
     box, tools = toolbox(gh, chat, level="read")
 
@@ -309,7 +309,7 @@ def test_allow_list_limits_every_tool():
 
 # ------------------------------------------------------------------------ Commits
 
-def test_commit_to_new_branch_asks_once_and_writes_atomically():
+def test_commit_to_new_branch_needs_no_question_and_writes_atomically():
     gh, chat = FakeGithub(), Chat()
     box, tools = toolbox(gh, chat)
 
@@ -322,8 +322,7 @@ def test_commit_to_new_branch_asks_once_and_writes_atomically():
         files = gh.files_at("dora/smarthome", "feature/skript")
         assert files["tools/run.ps1"] == b"Write-Host 'Hallo'" and files["docs/n.md"] == "Ä".encode() and "src/a.py" not in files and "README.md" in files
         assert "src/a.py" in gh.files_at("dora/smarthome", "main")  # Hauptzweig unberührt
-        label, details, offer_chat = chat.asked[0]
-        assert "feature/skript" in label and "löschen: src/a.py" in details and "schreiben: tools/run.ps1" in details and offer_chat is True
+        assert not chat.asked and "feature/skript" in chat.events[-1]["label"]
         tree_call = next(b for m, p, b in gh.calls if p.endswith("/git/trees"))
         assert {e["path"]: e["mode"] for e in tree_call["tree"]}["tools/run.ps1"] == "100755"
         done = chat.events[-1]
@@ -332,24 +331,29 @@ def test_commit_to_new_branch_asks_once_and_writes_atomically():
     run(scenario())
 
 
-def test_commit_on_default_branch_and_workflows_always_ask_even_after_allow_chat():
+def test_default_branch_asks_until_allowed_and_workflows_always_ask():
     gh, chat = FakeGithub(), Chat(answer="allow_chat")
     box, tools = toolbox(gh, chat)
 
+    async def commit(path, branch="", start=""):
+        args = {"repo": "dora/smarthome", "message": path, "files": [{"path": path, "content": "1"}], "branch": branch, "create_branch_from": start}
+        return await tools["github_commit_files"](args)
+
     async def scenario():
-        await tools["github_commit_files"]({"repo": "dora/smarthome", "message": "Direkt", "files": [{"path": "a.txt", "content": "1"}]})
-        assert chat.asked[-1][2] is False and not chat.allowed_chat  # Hauptzweig: kein „immer zulassen“
+        await commit("a.txt")
+        label, details, offer_chat = chat.asked[-1]
+        assert "main" in label and "schreiben: a.txt" in details and offer_chat is True and chat.allowed_chat
         assert gh.files_at("dora/smarthome", "main")["a.txt"] == b"1"
-        await tools["github_commit_files"]({"repo": "dora/smarthome", "message": "CI", "branch": "ci", "create_branch_from": "main",
-                                            "files": [{"path": ".github/workflows/t.yml", "content": "on: push"}]})
-        assert len(chat.asked) == 2 and "Workflow-Dateien" in chat.asked[-1][1] and chat.asked[-1][2] is False
-        # normaler Zweig: „in diesem Chat immer zulassen“ gilt danach für unkritische Änderungen
-        await tools["github_commit_files"]({"repo": "dora/smarthome", "message": "Weiter", "branch": "ci", "files": [{"path": "b.txt", "content": "2"}]})
-        assert len(chat.asked) == 3 and chat.allowed_chat
-        await tools["github_commit_files"]({"repo": "dora/smarthome", "message": "Noch mehr", "branch": "ci", "files": [{"path": "c.txt", "content": "3"}]})
-        assert len(chat.asked) == 3  # keine neue Rückfrage
-        await tools["github_commit_files"]({"repo": "dora/smarthome", "message": "Wieder Haupt", "files": [{"path": "d.txt", "content": "4"}]})
-        assert len(chat.asked) == 4
+        await commit("b.txt")
+        assert len(chat.asked) == 1  # Hauptzweig: nach „in diesem Chat immer zulassen“ keine neue Rückfrage
+        chat.touched = True  # fremde Inhalte gelesen: die Zulassung für den Hauptzweig gilt nicht, Zweige bleiben frei
+        await commit("c.txt", "ci", "main")
+        assert len(chat.asked) == 1
+        await commit("d.txt")
+        assert len(chat.asked) == 2 and chat.asked[-1][2] is False
+        chat.touched = False
+        await commit(".github/workflows/t.yml", "ci")
+        assert len(chat.asked) == 3 and "Workflow-Dateien" in chat.asked[-1][1] and chat.asked[-1][2] is False
 
     run(scenario())
 
@@ -359,40 +363,72 @@ def test_denied_commit_changes_nothing():
     box, tools = toolbox(gh, chat)
 
     async def scenario():
-        out = await tools["github_commit_files"]({"repo": "dora/smarthome", "message": "Nein", "branch": "x", "create_branch_from": "main", "files": [{"path": "a", "content": "b"}]})
+        before = gh.refs["dora/smarthome"]["main"]
+        out = await tools["github_commit_files"]({"repo": "dora/smarthome", "message": "Nein", "files": [{"path": "a", "content": "b"}]})
         assert "abgelehnt" in out
-        assert "x" not in gh.refs["dora/smarthome"] and not any(m != "GET" for m, _p, _b in gh.calls)
+        assert gh.refs["dora/smarthome"]["main"] == before and not any(m != "GET" for m, _p, _b in gh.calls)
         assert chat.events[-1]["status"] == "denied"
 
     run(scenario())
 
 
-def test_always_allow_skips_ordinary_questions_but_not_sensitive_ones():
+def test_only_merging_and_irreversible_things_ask():
     gh, chat = FakeGithub(), Chat()
-    box, tools = toolbox(gh, chat, confirm=False)
+    box, tools = toolbox(gh, chat)
 
     async def scenario():
+        chat.attachments = chat.touched = True  # auch mit Anhang und nach fremden Inhalten
         await tools["github_commit_files"]({"repo": "dora/smarthome", "message": "Zweig", "branch": "t", "create_branch_from": "main", "files": [{"path": "a", "content": "b"}]})
+        await tools["github_create_pr"]({"repo": "dora/smarthome", "title": "Neu", "head": "t"})
         await tools["github_create_issue"]({"repo": "dora/smarthome", "title": "Hallo"})
+        await tools["github_comment"]({"repo": "dora/smarthome", "number": 3, "body": "Hi"})
+        await tools["github_update_issue"]({"repo": "dora/smarthome", "number": 3, "state": "closed"})
+        await tools["github_create_repo"]({"name": "privates"})
+        await tools["github_api"]({"method": "POST", "path": "/repos/dora/smarthome/labels", "body": {"name": "neu"}})
+        await tools["github_api"]({"method": "POST", "path": "/repos/dora/smarthome/actions/runs/5/rerun-failed-jobs"})
         assert not chat.asked
         await tools["github_merge_pr"]({"repo": "dora/smarthome", "number": 7, "method": "squash"})
-        await tools["github_create_repo"]({"name": "neues"})
-        assert [a[0].split(":")[0] for a in chat.asked] == ["Pull Request mergen", "Repository anlegen"] and all(a[2] is False for a in chat.asked)
+        await tools["github_create_repo"]({"name": "offen", "private": False})
+        await tools["github_api"]({"method": "PUT", "path": "/repos/dora/smarthome/pulls/7/merge"})
+        await tools["github_api"]({"method": "PUT", "path": "/repos/dora/smarthome/pulls/7/update-branch"})  # kann den Hauptzweig ändern
+        await tools["github_api"]({"method": "POST", "path": "/repos/dora/smarthome/merges", "body": {"base": "main", "head": "t"}})
+        await tools["github_api"]({"method": "POST", "path": "/repos/dora/smarthome/releases", "body": {"tag_name": "v1"}})
+        await tools["github_api"]({"method": "POST", "path": "/repos/dora/smarthome/actions/workflows/release.yml/dispatches", "body": {"ref": "main"}})
+        await tools["github_api"]({"method": "PATCH", "path": "/repos/dora/smarthome", "body": {"allow_auto_merge": True}})
+        assert len(chat.asked) == 8 and all(a[2] is False for a in chat.asked)
 
     run(scenario())
 
 
-def test_attachments_or_foreign_content_force_questions():
+def test_dot_segments_cannot_reach_the_default_branch_unasked():
     gh, chat = FakeGithub(), Chat()
-    box, tools = toolbox(gh, chat, confirm=False)
+    box, tools = toolbox(gh, chat)
 
     async def scenario():
-        chat.attachments = True
-        await tools["github_create_issue"]({"repo": "dora/smarthome", "title": "Mit Anhang"})
-        assert len(chat.asked) == 1 and chat.asked[0][2] is False  # kein „immer zulassen“ möglich
-        chat.attachments, chat.touched = False, True
-        await tools["github_comment"]({"repo": "dora/smarthome", "number": 3, "body": "Hi"})
-        assert len(chat.asked) == 2
+        for branch in ("./main", "x/./main", ".hidden"):
+            with pytest.raises(ToolError, match="ungültig"):
+                await tools["github_commit_files"]({"repo": "dora/smarthome", "message": "m", "branch": branch, "files": [{"path": "a", "content": "b"}]})
+        with pytest.raises(ToolError, match="path muss"):
+            await tools["github_api"]({"method": "PATCH", "path": "/repos/dora/smarthome/git/refs/heads/./main", "body": {"sha": "x"}})
+        assert not chat.asked and not any(m != "GET" for m, _p, _b in gh.calls)
+
+    run(scenario())
+
+
+def test_contributions_to_repos_without_push_rights_ask():
+    gh, chat = FakeGithub(), Chat()
+    gh.repos["fremd/geheim"]["permissions"] = {"admin": False, "push": False, "pull": True}
+    gh.add_repo("firma/werkzeug", {"a": b"a"})  # Organisation, in der die Person schreiben darf
+    box, tools = toolbox(gh, chat)
+
+    async def scenario():
+        await tools["github_create_issue"]({"repo": "firma/werkzeug", "title": "Intern"})
+        assert not chat.asked
+        await tools["github_create_issue"]({"repo": "fremd/geheim", "title": "Fehler"})
+        assert len(chat.asked) == 1 and chat.asked[0][2] is True
+        chat.touched = True
+        await tools["github_comment"]({"repo": "fremd/geheim", "number": 3, "body": "Hi"})
+        assert len(chat.asked) == 2 and chat.asked[-1][2] is False
 
     run(scenario())
 
@@ -451,7 +487,7 @@ def test_pull_request_issue_comment_merge_and_new_repo():
         with pytest.raises(ToolError, match="Nichts zu ändern"):
             await tools["github_update_issue"]({"repo": "dora/smarthome", "number": 3})
         merged = await tools["github_merge_pr"]({"repo": "dora/smarthome", "number": 7})
-        assert "gemergt (merge)" in merged and chat.asked[-1][2] is False
+        assert "gemergt (merge)" in merged and len(chat.asked) == 1 and chat.asked[0][2] is False
         made = await tools["github_create_repo"]({"name": "projekt", "description": "Neu"})
         assert "dora/projekt" in made and "privat" in made
         sent = next(b for m, p, b in gh.calls if m == "POST" and p == "/user/repos")
@@ -468,7 +504,7 @@ def test_pull_request_issue_comment_merge_and_new_repo():
 
 # ------------------------------------------------------------------- Allgemeiner Zugang
 
-def test_generic_api_get_and_post_with_questions():
+def test_generic_api_get_and_routine_post_without_questions():
     gh, chat = FakeGithub(), Chat()
     box, tools = toolbox(gh, chat)
 
@@ -476,7 +512,7 @@ def test_generic_api_get_and_post_with_questions():
         assert "bug" in await tools["github_api"]({"method": "GET", "path": "/repos/dora/smarthome/labels"})
         assert not chat.asked
         await tools["github_api"]({"method": "POST", "path": "/repos/dora/smarthome/labels", "body": {"name": "neu"}})
-        assert len(chat.asked) == 1 and chat.events[-1]["kind"] == "gh-write"
+        assert not chat.asked and chat.events[-1]["kind"] == "gh-write" and not chat.events[-1].get("own")
         for bad in ("labels?x=1", "/repos/dora/smarthome/../x", "repos/dora/smarthome", "//evil", "/repos/dora"):
             with pytest.raises(ToolError):
                 await tools["github_api"]({"method": "GET", "path": bad})
@@ -490,7 +526,7 @@ def test_generic_api_get_and_post_with_questions():
 
 def test_generic_api_never_does_the_dangerous_things():
     gh, chat = FakeGithub(), Chat()
-    box, tools = toolbox(gh, chat, confirm=False)
+    box, tools = toolbox(gh, chat)
     blocked = [
         ("DELETE", "/repos/dora/smarthome", None),
         ("PATCH", "/repos/dora/smarthome", {"private": False}),
@@ -525,7 +561,7 @@ def test_generic_api_never_does_the_dangerous_things():
 def test_generic_api_delete_of_other_branch_is_sensitive():
     gh, chat = FakeGithub(), Chat()
     gh.refs["dora/smarthome"]["alt"] = gh.refs["dora/smarthome"]["main"]
-    box, tools = toolbox(gh, chat, confirm=False)
+    box, tools = toolbox(gh, chat)
 
     async def scenario():
         await tools["github_api"]({"method": "DELETE", "path": "/repos/dora/smarthome/git/refs/heads/alt"})
@@ -553,13 +589,13 @@ def test_errors_become_tool_errors_with_event_and_never_leak_the_token():
 
 def test_github_config_options_and_validation():
     s = parse_settings(RAW, frozenset())
-    assert s.github_write_confirm == "ask"
+    assert not hasattr(s, "github_write_confirm")
     assert not hasattr(s, "github_token") and not hasattr(s, "github_repos")  # ein gemeinsames Token gibt es seit 0.47.0 nicht mehr
     assert not hasattr(s, "github_access_default")  # seit 0.57.3 darf jede Person GitHub nutzen (eigenes Konto)
     # Alte Schlüssel stören nicht (Rückfrage ist fest, Stufen gibt es nicht mehr)
     old = [{**RAW["profiles"][0], "github_access": "root"}, RAW["profiles"][1]]
     s = parse_settings({**RAW, "github_token": TOKEN, "github_repos": "a/b", "github_access_default": "READ", "github_write_confirm": "always_allow", "profiles": old}, frozenset())
-    assert s.github_write_confirm == "ask" and not hasattr(s.profiles[0], "github_access")
+    assert not hasattr(s, "github_write_confirm") and not hasattr(s.profiles[0], "github_access")
     assert TOKEN not in repr(s)
 
 
@@ -617,10 +653,11 @@ async def until(check, tries=200):
     raise AssertionError("Bedingung nie erreicht")
 
 
-def test_commit_end_to_end_with_approval_topic_and_link(store):
+def test_end_to_end_commit_without_question_and_merge_with_approval(store):
     async def scenario():
         script = [("github_read_file", {"repo": "dora/smarthome", "path": "README.md"}),
-                  ("github_commit_files", {"repo": "dora/smarthome", "message": "Docs", "branch": "docs", "create_branch_from": "main", "files": [{"path": "NEU.md", "content": "hallo"}]})]
+                  ("github_commit_files", {"repo": "dora/smarthome", "message": "Docs", "branch": "docs", "create_branch_from": "main", "files": [{"path": "NEU.md", "content": "hallo"}]}),
+                  ("github_merge_pr", {"repo": "dora/smarthome", "number": 7})]
         app, seen, gh = gh_app(store, script)
         chat = await new_chat(app)
         post = asyncio.create_task(asgi(app, "POST", f"/api/chats/{chat}/send", {"content": "Lege eine Datei an"}))
@@ -629,19 +666,18 @@ def test_commit_end_to_end_with_approval_topic_and_link(store):
             return next(c for c in jget(await asgi(app, "GET", "/api/chats")) if c["id"] == chat)["needs_approval"]
 
         await until(waiting)
-        assert "docs" not in gh.refs["dora/smarthome"]
+        assert gh.files_at("dora/smarthome", "docs")["NEU.md"] == b"hallo"  # der Commit lief ohne Rückfrage
+        assert not any(m == "PUT" for m, _p, _b in gh.calls)
         assert (await asgi(app, "POST", f"/api/chats/{chat}/approve", {"id": 1, "decision": "allow"}))["status"] == 204
         events = sse(await post)
         approval = next(e for e in events if e["type"] == "approval")
-        assert approval["topic"] == "github" and "NEU.md" in approval["details"]
-        # in den eigenen Repositories gelesen ist kein Fremdinhalt: „für dieses Repo im Chat immer“ wird angeboten
-        assert approval["chat_ok"] is True
-        assert gh.files_at("dora/smarthome", "docs")["NEU.md"] == b"hallo"
+        assert approval["topic"] == "github" and "#7" in approval["details"] and approval["chat_ok"] is False
+        assert len([e for e in events if e["type"] == "approval"]) == 1
         tools = [e for e in events if e["type"] == "tool" and e["status"] == "ok"]
-        assert [e["kind"] for e in tools] == ["gh-read", "gh-write"] and tools[-1]["link"].startswith("https://github.com/dora/smarthome/commit/")
+        assert [e["kind"] for e in tools] == ["gh-read", "gh-write", "gh-write"] and tools[1]["link"].startswith("https://github.com/dora/smarthome/commit/")
         history = jget(await asgi(app, "GET", f"/api/chats/{chat}/messages"))
         saved = history[-1]["tools"]
-        assert [t["kind"] for t in saved] == ["gh-read", "gh-write"] and saved[-1]["link"].startswith("https://github.com/")
+        assert [t["kind"] for t in saved] == ["gh-read", "gh-write", "gh-write"] and saved[-1]["link"].startswith("https://github.com/")
 
     run(scenario())
 

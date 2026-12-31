@@ -351,6 +351,34 @@ def _style_of(cell, number: bool) -> tuple:
     return (bool(font and font.b), bool(font and font.i), fg, bg, horizontal, bool(align and align.wrap_text))
 
 
+def _table_looks(ws) -> dict[tuple[int, int], tuple[str | None, str | None]]:
+    """``(Zeile, Spalte)`` → ``(Schriftfarbe, Hintergrund)`` aus dem Excel-Tabellenformat, für Zellen ohne eigene Füllung."""
+    from openpyxl.utils import range_boundaries
+
+    looks: dict[tuple[int, int], tuple[str | None, str | None]] = {}
+    for table in ws.tables.values():
+        info = table.tableStyleInfo
+        if info is None or not info.name:
+            continue
+        c1, r1, c2, r2 = range_boundaries(table.ref)
+        r2 = min(r2, MAX_ROWS)
+        c2 = min(c2, MAX_COLS)
+        head = ws.cell(r1, c1).fill
+        accent = (_color(head.fgColor) if head is not None and head.fill_type == "solid" else None) or "#4F81BD"
+        strong = not info.name.startswith("TableStyleLight")
+        first = r1 + (table.headerRowCount if table.headerRowCount is not None else 1)
+        for r in range(r1, r2 + 1):
+            if r < first:
+                look = ("#FFFFFF", accent) if strong else (None, None)
+            elif info.showRowStripes and (r - first) % 2 == 0:
+                look = (None, "#" + _tint(accent[1:], 0.86) if strong else "#F2F2F2")
+            else:
+                continue
+            for c in range(c1, c2 + 1):
+                looks[(r, c)] = look
+    return looks
+
+
 def sheets(data: bytes, lang: str | None = None) -> dict:
     """Die Blätter einer Excel-Datei für die Tabellenansicht. Wirft :class:`ViewError`."""
     lang = lang or i18n.language()
@@ -376,6 +404,7 @@ def sheets(data: bytes, lang: str | None = None) -> dict:
         rows_total, cols_total = ws.max_row or 0, ws.max_column or 0
         rows_n, cols_n = min(rows_total, MAX_ROWS), min(cols_total, MAX_COLS)
         rows = []
+        looks = _table_looks(wf)
         for r in range(1, rows_n + 1):
             line = []
             for c in range(1, cols_n + 1):
@@ -390,6 +419,9 @@ def sheets(data: bytes, lang: str | None = None) -> dict:
                 else:
                     text = display(value, cell.number_format, lang)
                 style = _style_of(cell, number)
+                if style[3] is None and (r, c) in looks:
+                    color, background = looks[(r, c)]
+                    style = (style[0], style[1], style[2] or color, background, style[4], style[5])
                 if style == (False, False, None, None, None, False) and (not number):
                     line.append(text)
                     continue

@@ -125,7 +125,7 @@ class Settings:
     openai_limit_month: int = OPENAI_LIMIT_MONTH_DEFAULT  # Tausend Token im Monat für alle Personen zusammen (0 = kein Limit)
     max_turns: int = MAX_TURNS_DEFAULT  # Schritte (Werkzeugaufrufe) je Antwort; 0 = unbegrenzt (die Zeitgrenze der Antwort bleibt)
     web_access_default: str = "on"  # Websuche und Seiten lesen (on | off), pro Benutzer überschreibbar (web_access)
-    schedules_enabled: bool = True  # geplante Aufgaben (Menüpunkt „Geplant“)
+    schedules_enabled: bool = True  # geplante Aufgaben (Bibliothek, Reiter „Geplante Aufgaben“)
     incognito_enabled: bool = True  # Inkognito-Chat (nichts wird gespeichert)
     restore_snapshot: str = ""
     export_database: bool = False  # Datenbank beim Start in den Config-Ordner kopieren (Umzug in ein anderes Add-on)
@@ -147,7 +147,6 @@ class Settings:
     memory_household_writers: str = "all"  # fest: jeder darf das Haushaltsgedächtnis ändern (ha_write = nur Stufe write, nur noch in Tests)
     ha_scan_days: int = 7  # fest: Überblick über Home Assistant beim ersten Start und dann alle 7 Tage einlesen (Knopf im Gedächtnis-Dialog)
     # GitHub: keine Einstellung nötig; jede Person verbindet ihr eigenes Konto (alte Optionen github_access* werden ignoriert)
-    github_write_confirm: str = "ask"  # fest: jede Änderung wird im Chat bestätigt
     # Konnektoren (MCP-Server): wer sie nutzen, selbst anlegen oder für alle verwalten darf, steht je Profil bzw. hier
     connector_access_default: str = "use"
     research_enabled: bool = False  # Deep Research (mehrstufige Recherche mit Quellenbericht); aus, weil sie viel Kontingent braucht

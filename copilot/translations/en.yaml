@@ -82,7 +82,7 @@ configuration:
         description: 'Maximum number of entries per memory: per person, for the household and per project. -1 (default) or 0 = unlimited. When a number is set and reached, nothing new can be saved until entries are deleted or merged; existing entries stay and can still be changed.'
       schedules_enabled:
         name: Allow scheduled tasks
-        description: 'On (default): the “Scheduled” menu item, where the AI performs tasks at fixed times (read-only, no questions). Off: no scheduled tasks, existing ones rest. Scheduled runs use your plan’s quota.'
+        description: 'On (default): the “Scheduled tasks” tab in the library, where the AI performs tasks at fixed times (read-only, no questions). Off: no scheduled tasks, existing ones rest. Scheduled runs use your plan’s quota.'
       incognito_enabled:
         name: Allow incognito chat
         description: 'On (default): the ghost icon next to “New chat” starts an incognito chat. It appears in no list or search, neither reads nor changes memory, is not exported and is deleted when closed. Off: no incognito chat.'

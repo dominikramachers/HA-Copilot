@@ -101,7 +101,7 @@ _SNAPSHOTS: "weakref.WeakKeyDictionary[Store, dict]" = weakref.WeakKeyDictionary
 
 
 class Schedules(Protocol):
-    """Geplante Aufgaben der Person (``main`` prüft die Angaben wie bei der Seite „Geplant“)."""
+    """Geplante Aufgaben der Person (``main`` prüft die Angaben wie in der Bibliothek)."""
 
     def listing(self) -> str: ...
 
@@ -835,7 +835,7 @@ class ContextToolbox:
         if self.schedules is not None:
             out.append(ToolSpec(
                 "schedule_create",
-                "Eine Aufgabe für später anlegen (Seite „Geplant“), wenn die Person das möchte („prüf das heute Abend“, „erinnere mich morgen“, „jeden Montag“). "
+                "Eine Aufgabe für später anlegen (Bibliothek, Reiter „Geplante Aufgaben“), wenn die Person das möchte („prüf das heute Abend“, „erinnere mich morgen“, „jeden Montag“). "
                 "Jeder Lauf beginnt in einem neuen Chat ohne diesen Verlauf: prompt ist ein vollständiger Auftrag mit allen nötigen Namen und Einzelheiten. "
                 "Geplante Läufe können nichts ändern, was eine Bestätigung braucht. Die Person sieht alles vorher und bestätigt.",
                 {"type": "object", "properties": {

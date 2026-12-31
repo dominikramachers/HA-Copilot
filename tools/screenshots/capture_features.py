@@ -45,7 +45,7 @@ with sync_playwright() as p:
     pg.screenshot(path=f"{OUT}/suche.png")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(500)
     # Geplant
-    fr.locator("#nav-schedules").click(); pg.wait_for_timeout(1200)
+    fr.locator("#nav-library").click(); fr.locator(".clist-tab", has_text="Geplante Aufgaben").click(); pg.wait_for_timeout(1200)
     pg.screenshot(path=f"{OUT}/geplant.png")
     # Chat-Menü
     pg.goto(HA + "/ha-copilot-panel"); pg.wait_for_timeout(4500)

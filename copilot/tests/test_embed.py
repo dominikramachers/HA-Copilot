@@ -515,7 +515,7 @@ def test_xlsx_totals_row_and_alignment():
     assert ws["A5"].value == "Summe" and ws["B5"].value == "=SUM(B2:B4)" and ws["B5"].font.bold
     assert ws["B5"].number_format == ws["B4"].number_format
     assert ws["B1"].alignment.horizontal == "right" and ws.column_dimensions["B"].width >= 15
-    assert ws.auto_filter.ref == "A1:D4"  # Filter schließt die Summenzeile aus
+    assert [t.ref for t in ws.tables.values()] == ["A1:D4"]  # Tabelle (mit Filter) ohne die Summenzeile
 
 
 def test_xlsx_conditional_formatting_and_print_setup():

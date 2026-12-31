@@ -1,1 +1,32 @@
-[]
+[
+  {
+    "de": {
+      "title": "Weniger Nachfragen bei GitHub",
+      "text": "Ich speichere meine Änderungen bei GitHub jetzt ohne nachzufragen. Ich frage dich vor allem dann, wenn sie in den Hauptstand übernommen werden sollen."
+    },
+    "en": {
+      "title": "Fewer questions on GitHub",
+      "text": "I now save my changes on GitHub without asking. I mainly ask you when they are about to go into the main version."
+    }
+  },
+  {
+    "de": {
+      "title": "Bessere Tabellen und Dokumente",
+      "text": "Ich kann jetzt Excel-Tabellen anlegen, die Excel sofort als Tabelle erkennt, mit Filtern und Farben. Auch Tabellen in Word sehen ordentlicher aus."
+    },
+    "en": {
+      "title": "Better spreadsheets and documents",
+      "text": "I can now create Excel tables that Excel recognises right away, with filters and colours. Tables in Word look tidier too."
+    }
+  },
+  {
+    "de": {
+      "title": "Alles in deiner Bibliothek",
+      "text": "Ich sammle jetzt deine Chats, Geteiltes, Artefakte und geplanten Aufgaben an einem Ort: in der Bibliothek. Die Seitenleiste ist dadurch kürzer."
+    },
+    "en": {
+      "title": "Everything in your library",
+      "text": "I now keep your chats, shared items, artifacts and scheduled tasks in one place: the library. That makes the sidebar shorter."
+    }
+  }
+]

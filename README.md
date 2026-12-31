@@ -35,7 +35,7 @@
 
 ## 🎯 Wozu
 
-Die KI soll dort arbeiten, wo das Zuhause ist: mit den Geräten und Dashboards aus Home Assistant, mit deinen Dateien und Projekten, getrennt je Benutzer und auf deinem eigenen System. Jede Änderung, die etwas bewirkt, siehst du vorher und bestätigst sie.
+Die KI soll dort arbeiten, wo das Zuhause ist: mit den Geräten und Dashboards aus Home Assistant, mit deinen Dateien und Projekten, getrennt je Benutzer und auf deinem eigenen System. Was sich auswirkt, etwa im Smarthome oder beim Mergen eines Pull Requests, bestätigst du vorher.
 
 ## 📸 Einblicke
 
@@ -64,7 +64,7 @@ Die KI soll dort arbeiten, wo das Zuhause ist: mit den Geräten und Dashboards a
 | 🧪 | **Code und Demo-Ansicht** | Berechnungen in einer abgeschotteten Sandbox, Oberflächen im Browser ausprobieren mit Bildschirmfotos |
 | 🌐 | **Web und Recherche** | Websuche, Seiten lesen, optional Deep Research mit geprüfter Quellenliste |
 | 🖥️ | **GitHub und Server** | Repositories lesen und mit Schreibrecht ändern; Linux-Server über einen eigenen Agenten ansehen und warten |
-| ⏰ | **Geplante Aufgaben** | auf der Seite „Geplant“ oder direkt aus dem Chat („prüf das heute Abend“), mit Benachrichtigung |
+| ⏰ | **Geplante Aufgaben** | in der Bibliothek oder direkt aus dem Chat („prüf das heute Abend“), mit Benachrichtigung |
 | 🎙️ | **Sprache** | Sprechen mit der KI (optional), Antwort wird vorgelesen |
 | 🔗 | **Teilen und privat** | Chats teilen (intern oder per Link), Inkognito-Chat, Suche und Export |
 | 🤖 | **Modelle** | Auto, Sonnet, Opus, Haiku; optional ChatGPT ([Einrichtung](docs/chatgpt.md)) mit gemeinsamem Monatslimit |
