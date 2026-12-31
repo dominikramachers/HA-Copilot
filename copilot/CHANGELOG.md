@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.71.4
 
 - **GitHub: viel weniger Rückfragen.** Commits auf Zweigen, Pull Requests, Issues, Kommentare, Labels, wiederholte Workflow-Läufe und neue private Repositories laufen ohne Rückfrage, auch nach gelesenen Webseiten oder mit Dateianhang. Gefragt wird beim Mergen und bei allem, was dem gleichkommt oder sich nicht zurücknehmen lässt (Workflow-Dateien, Löschen, Releases, Workflow-Starts, Einstellungen, öffentliche Repositories). Ein Commit direkt auf den Hauptzweig und Beiträge in Repositories ohne eigenes Schreibrecht fragen mit „Für dieses Repo im Chat immer“. Die KI arbeitet dafür von sich aus auf Zweigen. Zweignamen und API-Pfade mit „.“-Teilen (etwa `./main`) werden abgewiesen.
 - **Keine Rückfrage mehr nach eigenen Schritten.** Nach einem eigenen Commit oder nach dem Lesen eigener Repositories fragen Gedächtnis und Home Assistant nicht mehr allein deswegen nach.
