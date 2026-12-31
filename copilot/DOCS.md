@@ -386,11 +386,11 @@ Die Seite „Haus“ in der Seitenleiste zeigt, wo es in Home Assistant gerade h
 
 | Befund | Wann | Stufe |
 |---|---|---|
-| Gerät nicht erreichbar | mindestens die Hälfte (und wenigstens zwei) seiner Entitäten seit 30 Minuten nicht verfügbar | Prüfen |
-| Schloss, Alarm, Sirene, Ventil, Rauch, Gas oder Wasser nicht erreichbar | auch bei einer einzigen Entität | Dringend |
+| Gerät nicht erreichbar | zwei oder mehr seiner Entitäten (oder alle) seit 30 Minuten nicht verfügbar | Prüfen |
+| Schloss, Heizung, Warmwasser, Alarmanlage, Sirene oder Melder für Rauch, Gas, CO, Wasser oder Sicherheit nicht erreichbar | auch bei einer einzigen Entität | Dringend |
 | Entitäten ohne Gerät nicht erreichbar | je Integration | Prüfen |
 | Verwaiste Einträge | keine Integration liefert sie mehr | Aufräumen |
-| Schwache Batterie | höchstens 20 % | Prüfen |
+| Schwache Batterie | unter 20 % oder als schwach gemeldet | Prüfen |
 | Automation fehlgeschlagen | der letzte Lauf endete mit einem Fehler | Dringend |
 | Reparatur | von Home Assistant gemeldet | je nach Meldung |
 | Update verfügbar | Update-Entität ist `on` | Hinweis |
