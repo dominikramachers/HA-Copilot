@@ -2062,10 +2062,11 @@ function overviewDismiss(status) {
   renderOverviewNotice(status);
 }
 
-// Hinweis oben: läuft gerade / fertig (24 Stunden lang, wegklickbar) / fehlgeschlagen (mit „Erneut versuchen“)
+// Hinweis oben, nur für Administratoren: läuft gerade / fertig (24 Stunden lang, wegklickbar) / fehlgeschlagen (mit „Erneut versuchen“)
 function renderOverviewNotice(status) {
   const box = $("ov-notices");
   box.replaceChildren();
+  if (!state.me?.overview_notice) status = null;
   const recent = status?.finished_at && Date.now() - status.finished_at * 1000 < OV_RECENT_MS && !overviewSeen(status);
   let row = null;
   if (status?.state === "running") {
@@ -11207,7 +11208,7 @@ async function init() {
       ? [{ id: "setup", level: "warn", text: state.me.setup_open, action: { label: tr("Schritte anzeigen"), run: () => { openSetup().catch(() => {}); } } }, ...state.me.notices]
       : state.me.notices);
     renderNotices(limitNotices(state.me.limits), $("limit-notices"));
-    if (state.me.overview) pollOverview().catch(() => {});
+    if (state.me.overview_notice) pollOverview().catch(() => {});
     $("side-foot").classList.toggle("has-menu", accountEntries().length > 0);
     if (state.me.app_name) document.title = state.me.app_name;
     setTitle(idleTitle());

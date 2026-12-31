@@ -230,6 +230,17 @@ def test_overview_api_follows_ha_access(store):
         assert not any(m["author"] == AUTO_AUTHOR or m["topic"].startswith(AUTO_PREFIX) for m in memory["household"])  # nicht doppelt aufgeführt
 
 
+def test_scan_notice_is_for_admins_only(store):
+    profiles = [
+        {"id": "adm01", "label": "Admin", "ha_user_id": ADM01, "entra_upn": "adm01@example.org", "admin": True},
+        {"id": "dora", "label": "Dora", "ha_user_id": DORA, "entra_upn": "dora@example.org"},
+    ]
+    with make_client(store, profiles=profiles) as c:
+        assert c.get("/api/me", headers=as_user(ADM01)).json()["overview_notice"] is True
+        me = c.get("/api/me", headers=as_user(DORA)).json()
+        assert me["overview_notice"] is False and me["overview"] is True
+
+
 def test_overview_is_off_without_memory_or_ha(store):
     with make_client(store, memory_enabled=False) as c:
         assert c.get("/api/me", headers=as_user(DORA)).json()["overview"] is False

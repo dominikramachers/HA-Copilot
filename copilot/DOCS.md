@@ -376,7 +376,7 @@ Damit die KI deine Home-Assistant-Umgebung von Anfang an kennt, liest das Add-on
 - **Wer sieht es:** alle Profile mit Zugriff auf Home Assistant (mindestens `read`); Profile mit `none` sehen den Überblick nicht, und die KI bekommt ihn für sie nicht. Anders als die KI-Werkzeuge ist der Überblick nicht auf in Assist freigegebene Entitäten beschränkt; wer das nicht möchte, schaltet das Gedächtnis aus.
 - **Für die KI:** Die wichtigsten Einträge (System, Etagen und Bereiche, Entitäten je Typ, Integrationen, Personen) stehen im Kontext, höchstens etwa 3500 Zeichen; den Rest liest sie mit `overview_read` (ohne Thema: Liste der Themen). Das Gespräch bleibt dadurch schlank.
 - **Ablage:** Jeder Lauf ersetzt die „HA · “-Einträge vollständig (alles oder nichts; schlägt ein Lauf fehl, bleibt der alte Stand). Sie zählen nicht gegen die 150 Einträge des Haushalts, erscheinen nicht in der Liste „Haushalt“ und sind weder von der KI noch von Hand änderbar. Eigene Einträge mit dem Thema „HA · …“ sind nicht möglich.
-- **Status:** Während des Einlesens zeigt ein Hinweis oben den Fortschritt (Schritt x von 7), danach kurz das Ergebnis oder bei Fehlern „Erneut versuchen“. Im Dialog „Gedächtnis“ zeigt der Bereich „Home Assistant-Überblick“ Stand, Anzahl und die Einträge.
+- **Status:** Administratoren der App (Profil-Schalter `admin` oder Administrator in Home Assistant) sehen während des Einlesens oben einen Hinweis mit dem Fortschritt (Schritt x von 7), danach kurz das Ergebnis oder bei Fehlern „Erneut versuchen“. Andere Personen sehen diesen Hinweis nicht. Im Dialog „Gedächtnis“ zeigt der Bereich „Home Assistant-Überblick“ Stand, Anzahl und die Einträge.
 
 ## Skills (ab 0.36.0)
 

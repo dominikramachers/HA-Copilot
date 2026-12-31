@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "de": {
+      "title": "Weniger Meldungen für dich",
+      "text": "Den Hinweis, dass ich Home Assistant eingelesen habe, zeige ich jetzt nur noch den Verwaltern. Alle anderen können ungestört schreiben."
+    },
+    "en": {
+      "title": "Fewer messages for you",
+      "text": "I now show the note about reading Home Assistant to administrators only. Everyone else can write without being interrupted."
+    }
+  }
+]

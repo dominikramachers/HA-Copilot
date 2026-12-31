@@ -1216,8 +1216,9 @@ def register_chat_routes(
 
     @app.get("/api/me")
     async def me(profile: Profile = Depends(current_profile)) -> dict:
+        admin = await is_admin(profile)
         return {
-            "usage_all": await is_admin(profile),  # darf die Verbrauchsübersicht „Alle Personen“ sehen
+            "usage_all": admin,  # darf die Verbrauchsübersicht „Alle Personen“ sehen
             "id": profile.id,
             "label": profile.label,
             "picture": bool(profile.ha_user_id) and ha is not None and ha.enabled,
@@ -1252,6 +1253,7 @@ def register_chat_routes(
             "sharing_public": settings.sharing == "public" and bool(settings.public_base_url),
             "research": research_state(profile) if settings.research_enabled and settings.web_level(profile) == "on" else None,
             "overview": overview_allowed(profile),
+            "overview_notice": admin and overview_allowed(profile),  # Hinweis oben zum Einlesen: nur Administratoren
             "setup": channel == "ingress",
             "setup_open": setup_check.banner(settings) if channel == "ingress" else None,
             "welcome": welcome.state(profile.id),

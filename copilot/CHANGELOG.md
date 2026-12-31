@@ -1,5 +1,9 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Einlese-Hinweis nur für Administratoren.** Der Hinweis oben („Home Assistant wird eingelesen“, „Home Assistant eingelesen: …“, Fehler mit „Erneut versuchen“) erscheint nur noch bei Administratoren der App (Profil-Schalter `admin` oder Administrator in Home Assistant). Der Überblick selbst und sein Bereich im Gedächtnis bleiben für alle mit Zugriff auf Home Assistant.
+
 ## 0.71.2
 
 - **Abbruch bei großen Bildern behoben.** Ein Werkzeugergebnis mit Bild über 1 MB (Bildschirmfoto, Kamera, Seitenvorschau) beendete die Antwort mit „Die Verbindung zu Claude ist fehlgeschlagen“. Die Grenze liegt jetzt bei 64 MB je Meldung.
