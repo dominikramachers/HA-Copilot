@@ -943,5 +943,7 @@
   "Handy": "Phone",
   "nur als neuer Chat": "new chat only",
   "ja": "yes",
-  "nein": "no"
+  "nein": "no",
+ "Die Seite „Haus“ ist für dich nicht freigeschaltet.": "You don't have access to the “House” page.",
+ "Home Assistant ist gerade nicht erreichbar.": "Home Assistant is not reachable right now."
 }

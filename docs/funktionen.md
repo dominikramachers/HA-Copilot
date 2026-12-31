@@ -129,6 +129,13 @@ Standardmäßig sieht und bedient die KI nur Entitäten, die du in Home Assistan
 
 Mehr: [Zugriff auf Home Assistant](../copilot/DOCS.md#zugriff-auf-home-assistant-ab-0150), [Smarthome-Überblick](../copilot/DOCS.md#smarthome-überblick-ab-0170).
 
+## Haus: was gerade hakt
+
+- **Haus-Check** ohne KI und nur lesend: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, Reparaturen und offene Updates
+- Läuft automatisch (Standard alle 6 Stunden) und auf Knopfdruck
+- Je Befund **Erklären**, **Beheben** (im Chat, mit Freigabe) oder **Ignorieren**
+- Zugriff je Person: keiner, ansehen oder verwalten; ohne Einstellung nur Administratoren
+
 ## Gedächtnis
 
 ![Gedächtnis](screenshots/gedaechtnis.png)

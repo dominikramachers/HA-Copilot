@@ -8844,6 +8844,7 @@ function setView(view) {
   $("schedules").hidden = view !== "schedules";
   $("skills").hidden = view !== "skills";
   $("servers").hidden = view !== "servers";
+  $("house").hidden = view !== "house";
   if (view !== "servers" && typeof srvStop === "function") srvStop();
   $("allchats").hidden = view !== "allchats";
   $("project").hidden = view !== "project";
@@ -8855,6 +8856,7 @@ function setView(view) {
   $("nav-schedules").classList.toggle("active", view === "schedules");
   $("nav-skills").classList.toggle("active", view === "skills");
   $("nav-servers").classList.toggle("active", view === "servers");
+  $("nav-house").classList.toggle("active", view === "house");
 }
 
 function stampText(ts) {
@@ -9571,6 +9573,7 @@ function searchActions() {
     { icon: "skill", label: tr("Plugins"), run: () => openSkills() },
     { icon: "code", label: tr("Artefakte"), run: () => openArtifactLibrary() },
   ];
+  if (state.me?.house) list.push({ icon: "check", label: tr("Haus"), run: () => openHouse() });
   if (state.me?.schedules) list.push({ icon: "clock", label: tr("Geplant"), run: () => openSchedules() });
   if (state.me?.servers) list.push({ icon: "server", label: tr("Server"), run: () => openServers() });
   if (state.me?.memory) list.push({ icon: "memory", label: tr("Gedächtnis"), run: () => openMemory() });
@@ -11147,6 +11150,7 @@ async function init() {
   $("new-chat").addEventListener("click", () => startNew());
   $("nav-schedules").addEventListener("click", () => { openSchedules().catch(() => {}); });
   $("nav-search").addEventListener("click", () => { openSearch().catch(() => {}); });
+  $("nav-house").addEventListener("click", () => { openHouse().catch(() => {}); });
   $("nav-skills").addEventListener("click", () => { openSkills().catch(() => {}); });
   $("nav-shared").addEventListener("click", () => { openSharedChats().catch(() => {}); });
   $("nav-artifacts").addEventListener("click", () => { openArtifactLibrary().catch(() => {}); });
@@ -11202,6 +11206,8 @@ async function init() {
     state.web = webStored !== "off";
     useChatModel(null);
     $("nav-schedules").hidden = !state.me.schedules;
+    $("nav-house").hidden = !state.me.house;
+    houseBadge(state.me.house_open);
     $("tools").addEventListener("click", () => { toolsMenu().catch(() => {}); });
     syncTopbar();
     renderNotices(state.me.setup_open
@@ -11230,6 +11236,7 @@ async function init() {
     else if (view === "skills") await openSkills(["connectors", "skills"].includes(detail) ? detail : "all");
     else if (view === "schedules" && state.me.schedules) await openSchedules();
     else if (view === "servers" && state.me.servers) await openServers(["updates", "activity", "add"].includes(detail) ? detail : "overview");
+    else if (view === "house" && state.me.house) await openHouse();
     else if (view === "allchats") await openAllChats(["shared", "archived"].includes(detail) ? detail : "active");
     else if (view === "project" && projectOf(detail)) await openProject(detail);
     else if (again && state.chats.some((c) => c.id === again)) await selectChat(again);

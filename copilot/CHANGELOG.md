@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- **Neue Seite „Haus“ mit Haus-Check.** Sie zeigt, wo es in Home Assistant gerade hakt: nicht erreichbare Geräte, verwaiste Einträge, schwache Batterien, fehlgeschlagene Automationen, gemeldete Reparaturen und offene Updates. Geprüft wird ohne KI und nur lesend, automatisch alle 6 Stunden (`house.check_hours`) und per Knopf. „Erklären“ und „Beheben“ legen die Frage in einen neuen Chat, den du selbst abschickst; Änderungen laufen dort über die gewohnte Freigabe. Zugriff in drei Stufen (kein, ansehen, verwalten) je Person über `house_access`, für alle übrigen `house.access_default`; Administratoren der App und von Home Assistant dürfen ohne Eintrag verwalten. `house.enabled: false` schaltet die Seite ab.
 - **Einlese-Hinweis nur für Administratoren.** Der Hinweis oben („Home Assistant wird eingelesen“, „Home Assistant eingelesen: …“, Fehler mit „Erneut versuchen“) erscheint nur noch bei Administratoren der App (Profil-Schalter `admin` oder Administrator in Home Assistant). Der Überblick selbst und sein Bereich im Gedächtnis bleiben für alle mit Zugriff auf Home Assistant.
 
 ## 0.71.2

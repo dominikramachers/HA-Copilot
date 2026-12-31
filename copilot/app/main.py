@@ -107,6 +107,8 @@ from .server_routes import register_server_routes
 from .server_tools import ServerToolbox
 from .github_tools import GITHUB_NOTE, GITHUB_OFF_NO_TOKEN, GITHUB_OFF_NOTE, GithubToolbox, level_text as github_level_text
 from .ha_scan import OverviewScanner
+from .house import HouseCheck
+from .house_routes import register_house_routes
 from .db import DESCRIPTION_MAX, INSTRUCTIONS_MAX, Store
 from .ha_login import HaLoginClient, HaLoginError
 from .identity import AccessDenied, Registry, resolve_entra, resolve_ingress
@@ -1042,6 +1044,7 @@ def register_chat_routes(
     connectors: ConnectorService | None = None,
     github_accounts: GithubAccounts | None = None,
     voice: VoiceService | None = None,
+    house: HouseCheck | None = None,
 ) -> None:
     """Chat-API; für Ingress und Domain identisch, nur die Zuordnung der Person unterscheidet sich."""
     # „In diesem Chat immer zulassen“: gilt für Ingress und Domain zusammen (dieselbe Person, derselbe Chat, egal an welchem Gerät)
@@ -1172,6 +1175,17 @@ def register_chat_routes(
             return False
         return await is_admin(profile)
 
+    async def house_level(profile: Profile) -> str:
+        """Zugriff auf die Seite „Haus“: ``house_access``/Standard (``Settings.house_level``), Administratoren (auch die nur
+        in Home Assistant eingetragenen) verwalten, solange das Profil nichts anderes sagt. Über die Domain nur, wenn dort
+        überhaupt Zugriff auf Home Assistant erlaubt ist."""
+        if house is None or not settings.house_enabled or (channel == "public" and not settings.ha_access_via_domain):
+            return "off"
+        level = settings.house_level(profile)
+        if level != "manage" and not profile.house_access and await is_admin(profile):
+            return "manage"
+        return level
+
     if scheduler is not None:  # geplante Aufgaben dürfen die Server ansehen (nur lesen), wenn die Person es im Chat dürfte
         scheduler.server_hub = server_hub
         scheduler.server_allowed = server_allowed
@@ -1233,6 +1247,7 @@ def register_chat_routes(
             "voice_wake": settings.app_name if voice_allowed(profile) else "",
             "connectors": connectors.level(profile.id) >= 1,
             "servers": await server_allowed(profile),
+            **(await house_me(profile)),
             "models": settings.model_choices(),
             "default_model": settings.model,
             # Auto wählt zwischen diesen (Claude, dazu OpenAI, wenn eingeschaltet)
@@ -1547,6 +1562,7 @@ def register_chat_routes(
         }
 
     register_server_routes(app, settings, server_hub, server_profile, write_guard)
+    house_me = register_house_routes(app, settings, house, current_profile, write_guard, house_level, ha_level)
 
     @app.get("/api/connectors")
     def connectors_list(profile: Profile = Depends(current_profile)) -> dict:
@@ -4136,11 +4152,13 @@ def build_ingress_app(
     connectors: ConnectorService | None = None,
     github_accounts: GithubAccounts | None = None,
     voice: VoiceService | None = None,
+    house: HouseCheck | None = None,
 ) -> FastAPI:
     i18n.set_language(settings.language)
     registry = registry or Registry.from_settings(settings, store)
     ha = ha or HaApi("", HA_WEBSOCKET_URL)
     scanner = scanner or (OverviewScanner(store, ha) if ha.enabled else None)
+    house = house or (HouseCheck(store, ha, settings.language) if ha.enabled and settings.house_enabled else None)
     github_accounts = github_accounts or GithubAccounts(store, Vault(VAULT_PATH))
     branding = branding or Branding(BRANDING_DIR, settings, ha)
     busy = busy if busy is not None else {}
@@ -4197,7 +4215,7 @@ def build_ingress_app(
     register_chat_routes(
         app, settings, store, backend, busy, current_profile, write_guard,
         {"mode": "ingress", "can_logout": False},
-        health, ha, "ingress", scanner, scheduler, registry, public_peers, images, connectors, github_accounts, voice,
+        health, ha, "ingress", scanner, scheduler, registry, public_peers, images, connectors, github_accounts, voice, house,
     )
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -4226,6 +4244,7 @@ def build_public_app(
     connectors: ConnectorService | None = None,
     github_accounts: GithubAccounts | None = None,
     voice: VoiceService | None = None,
+    house: HouseCheck | None = None,
 ) -> FastAPI:
     """Domain-Zugang (Cloudflare Tunnel): eigene Anmeldeseite, Entra-Login (und optional Home Assistant), Sitzungs-Cookie.
 
@@ -4236,6 +4255,7 @@ def build_public_app(
     registry = registry or Registry.from_settings(settings, store)
     ha = ha or HaApi("", HA_WEBSOCKET_URL)
     scanner = scanner or (OverviewScanner(store, ha) if ha.enabled else None)
+    house = house or (HouseCheck(store, ha, settings.language) if ha.enabled and settings.house_enabled else None)
     github_accounts = github_accounts or GithubAccounts(store, Vault(VAULT_PATH))
     branding = branding or Branding(BRANDING_DIR, settings, ha)
     busy = busy if busy is not None else {}
@@ -4506,7 +4526,7 @@ def build_public_app(
     register_chat_routes(
         app, settings, store, backend, busy, current_profile, write_guard,
         {"mode": "domain", "can_logout": True},
-        health, ha, "public", scanner, scheduler, registry, public_peers, images, connectors, github_accounts, voice,
+        health, ha, "public", scanner, scheduler, registry, public_peers, images, connectors, github_accounts, voice, house,
     )
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
@@ -4620,6 +4640,24 @@ async def _scan_loop(scanner: OverviewScanner, settings: Settings) -> None:
         await asyncio.sleep(SCAN_CHECK_SECONDS)
 
 
+HOUSE_CHECK_SECONDS = 600
+HOUSE_START_DELAY = 120  # nach dem Start erst zur Ruhe kommen lassen
+
+
+async def _house_loop(house: HouseCheck, settings: Settings) -> None:
+    """Haus-Check alle ``house.check_hours`` Stunden (ohne KI, nur lesend)."""
+    await asyncio.sleep(HOUSE_START_DELAY)
+    while True:
+        try:
+            if house.due(settings.house_check_hours):
+                await house.run()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Haus-Check: automatischer Lauf fehlgeschlagen", exc_info=True)
+        await asyncio.sleep(HOUSE_CHECK_SECONDS)
+
+
 def hub_notifier(settings: Settings, ha: HaApi) -> Callable[[str, str], Awaitable[None]] | None:
     """Meldungen des Server-Hubs in die Glocke von Home Assistant (Server offline u. Ä.). Standard aus (``servers.ha_notifications``):
     Ausfälle fängt in der Regel eine Überwachung wie Zabbix ab; in der Server-Seite stehen sie weiterhin unter „Aktivität“."""
@@ -4691,11 +4729,12 @@ async def _serve(
     busy: dict = {}  # laufende Antworten, gilt für beide Zugänge zusammen (MAX_PARALLEL)
     ha = ha or HaApi("", HA_WEBSOCKET_URL)
     scanner = OverviewScanner(store, ha) if ha.enabled else None  # ein gemeinsamer Stand für beide Zugänge
+    house = HouseCheck(store, ha, settings.language) if ha.enabled and settings.house_enabled else None
     github_accounts = GithubAccounts(store, Vault(VAULT_PATH))
     connectors = make_connectors(settings, store, registry)
     scheduler = make_scheduler(settings, store, backend, registry, ha, busy, connectors, github_accounts)
     public_peers = PeerLog()  # Gegenstellen der Domain-Seite (für die Einrichtungsprüfung)
-    servers = [server(build_ingress_app(settings, store, backend, busy, health, branding, ha, registry, scanner, scheduler, public_peers, connectors=connectors, github_accounts=github_accounts), INGRESS_PORT)]
+    servers = [server(build_ingress_app(settings, store, backend, busy, health, branding, ha, registry, scanner, scheduler, public_peers, connectors=connectors, github_accounts=github_accounts, house=house), INGRESS_PORT)]
     if settings.public_enabled:
         entra = (
             EntraClient(
@@ -4713,7 +4752,7 @@ async def _serve(
             else None
         )
         servers.append(
-            server(build_public_app(settings, store, backend, entra, busy, health, branding, ha, registry, ha_login, scanner, scheduler, public_peers, connectors=connectors, github_accounts=github_accounts), PUBLIC_PORT)
+            server(build_public_app(settings, store, backend, entra, busy, health, branding, ha, registry, ha_login, scanner, scheduler, public_peers, connectors=connectors, github_accounts=github_accounts, house=house), PUBLIC_PORT)
         )
         log.info("Domain-Zugang aktiv: %s (Port %d)", settings.public_base_url, PUBLIC_PORT)
     snapshots = asyncio.create_task(_snapshot_loop(store))
@@ -4726,6 +4765,8 @@ async def _serve(
         tasks.append(asyncio.create_task(scheduler.loop()))
     if settings.servers_enabled:
         tasks.append(asyncio.create_task(_hub_loop(settings, store, ha)))
+    if house is not None:
+        tasks.append(asyncio.create_task(_house_loop(house, settings)))
     if ha.enabled:
         tasks.append(asyncio.create_task(_resolve_loop(registry, ha)))
     if scanner is not None and settings.memory_enabled:

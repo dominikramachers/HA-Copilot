@@ -1,6 +1,16 @@
 [
   {
     "de": {
+      "title": "Ich sehe, wo es im Haus hakt",
+      "text": "Ich kann jetzt prüfen, welche Geräte nicht antworten, welche Batterien schwach sind und was sonst klemmt. Das steht auf der neuen Seite „Haus“, falls du dafür freigeschaltet bist."
+    },
+    "en": {
+      "title": "I can see what's wrong at home",
+      "text": "I can now check which devices don't respond, which batteries are low and what else is stuck. You find it on the new “House” page, if you have access to it."
+    }
+  },
+  {
+    "de": {
       "title": "Weniger Meldungen für dich",
       "text": "Den Hinweis, dass ich Home Assistant eingelesen habe, zeige ich jetzt nur noch den Verwaltern. Alle anderen können ungestört schreiben."
     },
